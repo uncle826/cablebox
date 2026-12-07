@@ -71,6 +71,10 @@ window.DEFAULT_CHANNELS = [
   { num: 202, call: "AJE", name: "Al Jazeera English", type: "live", channel: "UCNye-wNBqNL5ZzHSJj3l8Bg" },
   { num: 300, call: "BLND", name: "Blender Studio", type: "playlist", list: "UUSMOQeBJ2RAnuFungnQOxLg" },
   {
+    num: 999, call: "TEST", name: "Video Test (plain MP4, not YouTube)", type: "mp4",
+    videos: [{ url: "https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/720/Big_Buck_Bunny_720_10s_1MB.mp4", title: "Test Pattern: Big Buck Bunny clip", dur: 10 }]
+  },
+  {
     num: 400, call: "FIRE", name: "Yule Log Channel", type: "videos",
     videos: [{ id: "L_LUpnjgPso", title: "Cozy Fireplace", dur: 36000 }]
   }

@@ -43,8 +43,11 @@ public class MainActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                 | WindowManager.LayoutParams.FLAG_FULLSCREEN);
 
+        // black window behind a see-through WebView: some Fire TV models draw video
+        // underneath the page, and an opaque page background would hide it
+        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xFF000000));
         web = new WebView(this);
-        web.setBackgroundColor(0xFF000000);
+        web.setBackgroundColor(0x00000000);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -141,6 +144,17 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String version() { return BuildConfig.VERSION_NAME; }
+
+        /** "solid" = opaque black page (old behaviour); anything else = see-through */
+        @JavascriptInterface
+        public void setVideoMode(final String mode) {
+            runOnUiThread(new Runnable() { public void run() {
+                web.setBackgroundColor("solid".equals(mode) ? 0xFF000000 : 0x00000000);
+            } });
+        }
+
+        @JavascriptInterface
+        public String device() { return android.os.Build.MODEL + " / Android " + android.os.Build.VERSION.RELEASE; }
 
         /** Look up which video a YouTube channel is streaming live right now; answers via window.onLiveResolved. */
         @JavascriptInterface

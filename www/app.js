@@ -47,8 +47,10 @@
     channels: normalizeChannels(store.get("channels", null) || window.DEFAULT_CHANNELS || []),
     idx: 0, prevIdx: 0,
     mode: "watch",          // watch | guide | menu | picker | editor | boot
-    tuneGen: 0
+    tuneGen: 0,
+    videoMode: store.get("videoMode", "clear")   // clear | clean | solid  (see Menu > Video Mode)
   };
+  var VIDEO_MODES = { clear: "See-through", clean: "See-through + hide overlays", solid: "Solid (old)" };
   var durations = store.get("durations", {});
   var titles = store.get("titles", {});
 
@@ -503,12 +505,16 @@
       ["Reset Channels to Default", "", function () {
         S.channels = normalizeChannels(window.DEFAULT_CHANNELS); saveChannels(); closeMenu(); toast("Channels reset"); tuneTo(0, { immediate: true });
       }, "↩️", "Reset Channels"],
+      ["Video Mode", VIDEO_MODES[S.videoMode], function () {
+        var ks = Object.keys(VIDEO_MODES); setVideoMode(ks[(ks.indexOf(S.videoMode) + 1) % ks.length]); openMenu(menuIndex("Video Mode"));
+      }, "🎬", "Video Mode"],
       ["Video Info", S.showStats ? "On" : "Off", function () { closeMenu(); toggleStats(); }, "ℹ️", "Video Info"],
       ["Exit CableBox", "", exitApp, "⏻", "Exit"]
     ];
     if (window.AndroidTV && AndroidTV.checkUpdate) {
       items.splice(items.length - 1, 0, ["Check for Updates", "v" + AndroidTV.version(), function () { closeMenu(); AndroidTV.checkUpdate(); }, "🔄", "Updates"]);
     }
+    lastMenu = items.map(function (it) { return it[0]; });
     var p = $(".panel", el.menu), tiles = !!st.tileMenu;
     el.menu.classList.toggle("dishmenu", tiles);
     if (tiles) {
@@ -518,7 +524,7 @@
         '<div class="dm-bar"><span>MAIN MENU</span><span class="dm-date">' + DAYS[d.getDay()] + " " + ("0" + (d.getMonth() + 1)).slice(-2) + "/" + ("0" + d.getDate()).slice(-2) + "  " + fmtTime(now()).replace(/([ap])$/, " $1m").toUpperCase() + "</span></div>" +
         '<div class="dm-panel"><div class="dm-tiles">' + items.map(function (it, j) {
           return '<div class="dm-tile f dm-c' + (j % 8) + '" data-j="' + j + '"><span class="dm-ico">' + it[3] + '</span><span class="dm-lbl">' + esc(it[4]) + "</span>" +
-            (it[1] && j === 2 ? '<span class="dm-val">' + esc(it[1]) + "</span>" : "") + "</div>";
+            (it[1] && (j === 2 || it[0] === "Video Mode") ? '<span class="dm-val">' + esc(it[1]) + "</span>" : "") + "</div>";
         }).join("") + '</div><div class="dm-help">◀ ▶ ▲ ▼ to move · OK to select · BACK to return to live TV</div></div>';
       setPip("menu");
     } else {
@@ -529,6 +535,8 @@
     Array.prototype.forEach.call(p.querySelectorAll(".f"), function (node) { node.onclick = function () { items[+node.dataset.j][2](); }; });
     show(el.menu); setFocusList(p, closeMenu, typeof startAt === "number" ? startAt : 0, tiles ? 4 : 0);
   }
+  var lastMenu = [];
+  function menuIndex(label) { for (var i = 0; i < lastMenu.length; i++) if (lastMenu[i] === label) return i; return 0; }
   function closeMenu() { hide(el.menu); if (S.pip === "menu") setPip(null); S.mode = "watch"; }
 
   // ------------------------------------------------------------------ style picker
@@ -551,7 +559,7 @@
   }
   function setStyle(k) {
     S.style = k; store.set("style", k);
-    document.body.className = "theme-" + k;
+    document.body.className = document.body.className.replace(/\btheme-\w+/g, "").trim() + " theme-" + k;
   }
 
   // ------------------------------------------------------------------ boot screen
@@ -685,11 +693,29 @@
   window.addEventListener("message", function (e) {
     if (e.data && e.data.cbStats) { lastStats = e.data.cbStats; statsAt = Date.now(); if (S.showStats) paintStats(); }
   });
+  function setVideoMode(m) {
+    S.videoMode = m; store.set("videoMode", m);
+    document.body.classList.toggle("vm-solid", m === "solid");
+    if (window.AndroidTV && AndroidTV.setVideoMode) AndroidTV.setVideoMode(m);
+    toast("Video Mode: " + VIDEO_MODES[m]);
+  }
+  // "clean" mode: hide the whole UI layer while just watching, to rule out anything covering the video
+  setInterval(function () {
+    var busy = S.mode !== "watch" || !el.banner.classList.contains("hidden") || !el.num.classList.contains("hidden") ||
+      !el.signal.classList.contains("hidden") || !el.toast.classList.contains("hidden") || S.showStats;
+    el.stage.style.visibility = (S.videoMode === "clean" && !busy) ? "hidden" : "visible";
+  }, 250);
+  function vis(n) { return n.classList.contains("hidden") ? "off" : "ON"; }
   function toggleStats() { S.showStats = !S.showStats; el.stats.classList.toggle("hidden", !S.showStats); paintStats(); }
   function paintStats() {
     var s = lastStats, lines = [];
     var ch = S.channels[S.idx];
-    lines.push("Channel " + (ch ? ch.num + " " + ch.call : "-") + " · player: " + (ytKind || "none") + " · app " + (window.AndroidTV && AndroidTV.version ? "v" + AndroidTV.version() : "browser"));
+    lines.push("Channel " + (ch ? ch.num + " " + ch.call : "-") + " · player: " + (ch && ch.type === "mp4" ? "mp4" : (ytKind || "none")) + " · app " + (window.AndroidTV && AndroidTV.version ? "v" + AndroidTV.version() : "browser"));
+    if (window.AndroidTV && AndroidTV.device) lines.push("Device: " + AndroidTV.device() + " · " + (navigator.userAgent.match(/Chrome\/[\d.]+/) || ["?"])[0]);
+    var pr = el.player.getBoundingClientRect();
+    lines.push("Video Mode: " + VIDEO_MODES[S.videoMode] + " · cover " + (el.cover.style.display === "block" ? "ON" : "off") + " · static " + (el.stat.style.display === "block" ? "ON" : "off") + " · signal " + vis(el.signal) + " · box " + Math.round(pr.width) + "×" + Math.round(pr.height));
+    if (ch && ch.type === "mp4") { var v = el.h5; s = { w: v.videoWidth, h: v.videoHeight, t: Math.round(v.currentTime), ready: v.readyState, paused: v.paused,
+      frames: v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality().totalVideoFrames : (v.webkitDecodedFrameCount), dropped: v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality().droppedVideoFrames : null }; statsAt = Date.now(); }
     if (!s || Date.now() - statsAt > 5000) lines.push("No stats from the video yet" + (window.AndroidTV ? "" : " (only available in the Fire TV app)"));
     else {
       lines.push("Picture: " + (s.w ? s.w + "×" + s.h : "NONE (0×0)") + " · frames decoded: " + (s.frames == null ? "?" : s.frames) + " · dropped: " + (s.dropped == null ? "?" : s.dropped));
@@ -779,6 +805,8 @@
 
   // ------------------------------------------------------------------ start
   fit();
+  if (!window.AndroidTV) document.body.classList.add("in-browser");
+  setVideoMode(S.videoMode); hide(el.toast);
   if (S.style && STYLES[S.style]) { setStyle(S.style); boot(); }
   else { setStyle("sat"); openPicker(true); }
 })();
