@@ -1,0 +1,55 @@
+plugins {
+    id 'com.android.application'
+}
+
+def versionProps = new Properties()
+versionProps.load(new FileInputStream(rootProject.file('version.properties')))
+
+// Signing key: must stay the SAME for every release, or Fire TV refuses to update over the old version.
+def keyProps = new Properties()
+def keyPropsFile = rootProject.file('keystore/keystore.properties')
+if (keyPropsFile.exists()) keyProps.load(new FileInputStream(keyPropsFile))
+
+android {
+    namespace 'com.retro.cablebox'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.retro.cablebox"
+        minSdk 22          // Fire OS 5 (oldest Fire TV Sticks) and newer
+        targetSdk 34
+        versionCode versionProps['versionCode'].toInteger()
+        versionName versionProps['versionName']
+        // where the app looks for version.json + CableBox.apk (set in gradle.properties)
+        buildConfigField "String", "UPDATE_URL", "\"${project.findProperty('updateUrl') ?: ''}\""
+    }
+
+    buildFeatures { buildConfig true }
+
+    // The web app in ../../www is packaged as the app's assets
+    sourceSets {
+        main.assets.srcDirs = ['../../www']
+    }
+
+    signingConfigs {
+        release {
+            if (keyPropsFile.exists()) {
+                storeFile rootProject.file('keystore/' + keyProps['storeFile'])
+                storePassword keyProps['storePassword']
+                keyAlias keyProps['keyAlias']
+                keyPassword keyProps['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig keyPropsFile.exists() ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>CableBox</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="theme-sat">
+<div id="stage">
+  <div id="player"><div id="yt"></div><video id="h5" playsinline></video></div>
+  <canvas id="static" width="320" height="180"></canvas>
+  <div id="cover"></div>
+
+  <div id="signal" class="hidden">
+    <div class="sig-box"><div class="sig-title"></div><div class="sig-sub"></div></div>
+  </div>
+
+  <div id="numentry" class="hidden"></div>
+
+  <div id="banner" class="hidden">
+    <div class="b-chan">
+      <div class="b-num"></div>
+      <div class="b-call"></div>
+    </div>
+    <div class="b-main">
+      <div class="b-name"></div>
+      <div class="b-title"></div>
+      <div class="b-row">
+        <span class="b-time"></span>
+        <div class="b-prog"><div class="b-prog-fill"></div></div>
+        <span class="b-badges"><i>HD</i><i>CC</i></span>
+      </div>
+    </div>
+    <div class="b-side">
+      <div class="b-clock"></div>
+      <div class="b-brand"></div>
+    </div>
+  </div>
+
+  <div id="guide" class="hidden">
+    <div class="g-top">
+      <div class="g-info">
+        <div class="g-brand"></div>
+        <div class="g-info-title"></div>
+        <div class="g-info-time"></div>
+        <div class="g-info-chan"></div>
+      </div>
+      <div class="g-pip-slot"></div>
+    </div>
+    <div class="g-head"></div>
+    <div class="g-rows"></div>
+    <div class="g-foot">▲▼ Browse &nbsp; ◀▶ Time &nbsp; OK Watch &nbsp; BACK Exit Guide</div>
+  </div>
+
+  <div id="menu" class="overlay hidden"><div class="panel"></div></div>
+  <div id="picker" class="overlay hidden"><div class="panel"></div></div>
+  <div id="editor" class="overlay hidden"><div class="panel"></div></div>
+  <div id="boot" class="hidden"></div>
+  <div id="toast" class="hidden"></div>
+</div>
+<script src="channels.js"></script>
+<script src="app.js"></script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body>
+</html>

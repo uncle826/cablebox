@@ -1,0 +1,7 @@
+# signing key - keep a backup somewhere safe, never upload it
+android/keystore/
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
+dist/

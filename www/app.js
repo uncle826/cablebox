@@ -1,0 +1,707 @@
+/* CableBox - a 2010s cable/satellite box emulator for Fire TV (or any browser). */
+(function () {
+  "use strict";
+
+  // ------------------------------------------------------------------ storage
+  var PREFIX = "cablebox.";
+  var store = {
+    get: function (k, d) { try { var v = localStorage.getItem(PREFIX + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set: function (k, v) { try { localStorage.setItem(PREFIX + k, JSON.stringify(v)); } catch (e) {} }
+  };
+
+  var STYLES = {
+    sat: {
+      name: "Blue Satellite", sub: "DirecTV-style · early 2010s HD guide", brand: "SATELLITE HD",
+      boot: "SATELLITE HD", bootSub: "Welcome! Your receiver is starting up.",
+      steps: ["Checking satellite signal...", "Downloading guide data...", "Almost ready..."],
+      sigTitle: "Searching for satellite signal...", sigSub: "This channel is not available right now. Try another channel."
+    },
+    cable: {
+      name: "Digital Cable", sub: "Comcast X1-style · mid 2010s", brand: "DIGITAL CABLE",
+      boot: "D I G I T A L", bootSub: "Getting things ready for you",
+      steps: ["Connecting...", "Loading your guide...", "Almost there..."],
+      sigTitle: "This channel is temporarily unavailable", sigSub: "We're working to restore it. Please try another channel."
+    },
+    hopper: {
+      name: "Satellite DVR", sub: "Dish Hopper-style · 2012–2016", brand: "SAT DVR",
+      boot: "SAT DVR", bootSub: "Your receiver is acquiring satellite information",
+      steps: ["Acquiring satellite signal...", "Downloading program guide...", "Starting live TV..."],
+      sigTitle: "Acquiring signal", sigSub: "Signal for this channel is unavailable. Press CH+ / CH- to change channels."
+    }
+  };
+
+  // ------------------------------------------------------------------ state
+  var S = {
+    style: store.get("style", null),
+    effect: store.get("effect", "digital"),
+    channels: normalizeChannels(store.get("channels", null) || window.DEFAULT_CHANNELS || []),
+    idx: 0, prevIdx: 0,
+    mode: "watch",          // watch | guide | menu | picker | editor | boot
+    tuneGen: 0
+  };
+  var durations = store.get("durations", {});
+  var titles = store.get("titles", {});
+
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var el = {
+    stage: $("#stage"), player: $("#player"), h5: $("#h5"), stat: $("#static"), cover: $("#cover"),
+    signal: $("#signal"), num: $("#numentry"), banner: $("#banner"), guide: $("#guide"),
+    menu: $("#menu"), picker: $("#picker"), editor: $("#editor"), boot: $("#boot"), toast: $("#toast")
+  };
+
+  // ------------------------------------------------------------------ helpers
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function now() { return Date.now() / 1000; }
+  function fmtTime(t, ampm) {
+    var d = new Date(t * 1000), h = d.getHours(), m = d.getMinutes();
+    var s = ((h % 12) || 12) + ":" + (m < 10 ? "0" : "") + m;
+    return ampm === false ? s : s + (h < 12 ? "a" : "p");
+  }
+  function parseYouTubeId(s) {
+    s = String(s || "").trim();
+    var m = s.match(/(?:v=|youtu\.be\/|embed\/|shorts\/|live\/)([A-Za-z0-9_-]{11})/);
+    if (m) return m[1];
+    if (/^[A-Za-z0-9_-]{11}$/.test(s)) return s;
+    return null;
+  }
+  function parseListId(s) {
+    s = String(s || "").trim();
+    var m = s.match(/[?&]list=([A-Za-z0-9_-]+)/);
+    if (m) return m[1];
+    m = s.match(/channel\/(UC[A-Za-z0-9_-]{22})/);
+    if (m) return "UU" + m[1].slice(2);
+    if (/^UC[A-Za-z0-9_-]{22}$/.test(s)) return "UU" + s.slice(2);
+    return s;
+  }
+  function parseChannelId(s) {
+    s = String(s || "").trim();
+    var m = s.match(/(UC[A-Za-z0-9_-]{22})/);
+    return m ? m[1] : s;
+  }
+
+  function normalizeChannels(list) {
+    var out = [];
+    (list || []).forEach(function (c) {
+      if (!c) return;
+      var ch = {
+        num: parseInt(c.num, 10) || 0, call: String(c.call || "").toUpperCase().slice(0, 6) || "CH",
+        name: c.name || "Channel", type: c.type || "videos", block: c.block || "",
+        list: c.list || "", channel: c.channel || "", videos: []
+      };
+      if (ch.type === "videos" || ch.type === "mp4") {
+        (c.videos || []).forEach(function (v) {
+          if (typeof v === "string") v = ch.type === "mp4" ? { url: v } : { id: v };
+          var it = { title: v.title || "", dur: +v.dur || 0 };
+          if (ch.type === "mp4") { it.url = v.url || v.id; if (!it.url) return; }
+          else { it.id = parseYouTubeId(v.id || v.url); if (!it.id) return; }
+          ch.videos.push(it);
+        });
+      }
+      out.push(ch);
+    });
+    out.sort(function (a, b) { return a.num - b.num; });
+    return out;
+  }
+  function saveChannels() { store.set("channels", S.channels); }
+
+  // ------------------------------------------------------------------ schedule
+  function itemKey(it) { return it.id || it.url; }
+  function itemDur(it) { return durations[itemKey(it)] || it.dur || 300; }
+  function itemTitle(it) { return it.title || titles[itemKey(it)] || "Untitled Program"; }
+
+  // where a "videos"/"mp4" channel is in its loop at time t
+  function scheduleAt(ch, t) {
+    var items = ch.videos; if (!items || !items.length) return null;
+    var total = 0, i; for (i = 0; i < items.length; i++) total += itemDur(items[i]);
+    var p = ((t + ch.num * 7919) % total + total) % total;
+    for (i = 0; i < items.length; i++) { var d = itemDur(items[i]); if (p < d) break; p -= d; }
+    if (i >= items.length) { i = 0; p = 0; }
+    return { i: i, offset: p, start: t - p, end: t - p + itemDur(items[i]) };
+  }
+  function programsBetween(ch, t0, t1) {
+    if (ch.type === "live") return [{ title: "LIVE: " + ch.name, start: t0 - 3600, end: t1 + 3600, live: true }];
+    if (ch.type === "playlist") return [{ title: ch.block || (ch.name + " Marathon"), start: Math.floor(t0 / 3600) * 3600, end: Math.floor(t0 / 3600) * 3600 + 7200 * 4 }];
+    var s = scheduleAt(ch, t0); if (!s) return [{ title: "No programming", start: t0, end: t1 }];
+    var out = [], i = s.i, start = s.start, guard = 0;
+    while (start < t1 && guard++ < 400) {
+      var it = ch.videos[i], d = itemDur(it);
+      out.push({ title: itemTitle(it), start: start, end: start + d, i: i });
+      start += d; i = (i + 1) % ch.videos.length;
+    }
+    // merge runs of short programs into one "block" like a real guide listing
+    var merged = [];
+    out.forEach(function (p) {
+      var short = p.end - p.start < 900, last = merged[merged.length - 1];
+      if (short && last && last.block) { last.end = p.end; return; }
+      if (short) merged.push({ title: ch.block || ch.name, start: p.start, end: p.end, block: true });
+      else merged.push(p);
+    });
+    return merged;
+  }
+  function currentProgram(ch) {
+    var t = now();
+    if (ch.type === "live") return { title: S.liveTitle && S.liveTitleFor === ch ? S.liveTitle : "LIVE: " + ch.name, start: Math.floor(t / 1800) * 1800, end: Math.floor(t / 1800) * 1800 + 1800, live: true };
+    if (ch.type === "playlist") return { title: S.listTitle && S.listTitleFor === ch ? S.listTitle : ch.name, start: Math.floor(t / 1800) * 1800, end: Math.floor(t / 1800) * 1800 + 1800 };
+    if (S.playing && S.playing.ch === ch) { var it = ch.videos[S.playing.i]; return { title: itemTitle(it), start: S.playing.start, end: S.playing.start + itemDur(it) }; }
+    var s = scheduleAt(ch, t); if (!s) return { title: "No programming", start: t, end: t + 1800 };
+    return { title: itemTitle(ch.videos[s.i]), start: s.start, end: s.end };
+  }
+
+  // ------------------------------------------------------------------ scaling
+  function fit() {
+    var sc = Math.min(window.innerWidth / 1280, window.innerHeight / 720);
+    el.stage.style.transform = "translate(" + (window.innerWidth - 1280 * sc) / 2 + "px," + (window.innerHeight - 720 * sc) / 2 + "px) scale(" + sc + ")";
+  }
+  window.addEventListener("resize", fit); fit();
+
+  // ------------------------------------------------------------------ player
+  var yt = null, ytApiReady = false, ytKind = null, pendingTune = false, coverTimer = null, tuneTimer = null;
+  var liveCache = {}, liveWaiters = {};
+  window.onLiveResolved = function (cid, vid) { var f = liveWaiters[cid]; delete liveWaiters[cid]; if (f) f(vid || null); };
+  window.onYouTubeIframeAPIReady = function () { ytApiReady = true; if (pendingTune) { pendingTune = false; loadChannel(); } };
+
+  function destroyYT() {
+    if (yt) { try { yt.destroy(); } catch (e) {} yt = null; }
+    var holder = $("#yt"); if (!holder) { holder = document.createElement("div"); holder.id = "yt"; el.player.insertBefore(holder, el.h5); }
+    ytKind = null;
+  }
+  function stopAll() {
+    try { el.h5.pause(); el.h5.removeAttribute("src"); el.h5.load(); } catch (e) {}
+    if (yt && yt.stopVideo) { try { yt.stopVideo(); } catch (e) {} }
+  }
+  function makeYT(kind, opts, gen) {
+    destroyYT();
+    var vars = { autoplay: 1, controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3, modestbranding: 1, rel: 0, playsinline: 1, cc_load_policy: 0, origin: location.origin };
+    for (var k in opts.vars || {}) vars[k] = opts.vars[k];
+    ytKind = kind;
+    yt = new YT.Player("yt", {
+      width: "100%", height: "100%", videoId: opts.videoId, playerVars: vars,
+      events: {
+        onReady: function (e) { if (gen !== S.tuneGen) return; if (opts.onReady) opts.onReady(e.target); else e.target.playVideo(); },
+        onStateChange: function (e) { if (gen === S.tuneGen) onYTState(e.data); },
+        onError: function (e) { if (gen === S.tuneGen) onYTError(e.data); }
+      }
+    });
+  }
+
+  function tuneTo(i, opts) {
+    opts = opts || {};
+    if (!S.channels.length) return;
+    i = (i + S.channels.length) % S.channels.length;
+    if (i !== S.idx) S.prevIdx = S.idx;
+    S.idx = i; S.tuneGen++; S.playing = null; S.liveTitle = null; S.listTitle = null;
+    store.set("lastChannel", S.channels[i].num);
+    hide(el.signal);
+    if (!el.player.classList.contains("pip")) startCover();
+    if (S.mode === "watch") showBanner();
+    clearTimeout(tuneTimer);
+    // short delay so quick channel surfing doesn't load every channel (just like a real box)
+    tuneTimer = setTimeout(loadChannel, opts.immediate ? 0 : 450);
+  }
+
+  function loadChannel() {
+    var ch = S.channels[S.idx], gen = S.tuneGen;
+    if (!ch) return;
+    stopAll();
+    el.player.classList.toggle("mp4", ch.type === "mp4");
+    if (ch.type === "mp4") { destroyYT(); return playMp4(ch, gen); }
+    if (!ytApiReady || !window.YT || !YT.Player) { pendingTune = true; return; }
+
+    if (ch.type === "live") {
+      var direct = parseYouTubeId(ch.channel), cid = parseChannelId(ch.channel), cached = liveCache[cid];
+      if (direct) makeYT("live", { videoId: direct }, gen);
+      else if (cached && now() - cached.t < 600) makeYT("live", { videoId: cached.v }, gen);
+      else if (window.AndroidTV && AndroidTV.resolveLive) {
+        // the Fire TV app looks up which video the channel is streaming live right now
+        liveWaiters[cid] = function (vid) {
+          if (gen !== S.tuneGen) return;
+          if (!vid) return showSignal();
+          liveCache[cid] = { v: vid, t: now() };
+          makeYT("live", { videoId: vid }, gen);
+        };
+        AndroidTV.resolveLive(cid);
+      } else makeYT("live", { videoId: "live_stream", vars: { channel: cid } }, gen);
+    } else if (ch.type === "playlist") {
+      var list = parseListId(ch.list), slot = Math.floor(now() / 1800) + ch.num;
+      S.listSlot = slot; S.listFixed = false;
+      makeYT("list", { videoId: "videoseries", vars: { listType: "playlist", list: list, index: slot % 20, start: Math.floor((now() % 1800) / 3) } }, gen);
+    } else {
+      var s = scheduleAt(ch, now());
+      if (!s) return showSignal();
+      playVideoItem(ch, s.i, s.offset, s.start, gen);
+    }
+  }
+
+  function playVideoItem(ch, i, offset, start, gen) {
+    var it = ch.videos[i];
+    S.playing = { ch: ch, i: i, start: start, offset: offset, learned: false };
+    if (yt && ytKind === "video" && yt.loadVideoById) {
+      try { yt.loadVideoById({ videoId: it.id, startSeconds: Math.floor(offset) }); return; } catch (e) {}
+    }
+    makeYT("video", { videoId: it.id, vars: { start: Math.floor(offset) } }, gen);
+  }
+  function playNext() {
+    var ch = S.channels[S.idx]; if (!S.playing || S.playing.ch !== ch) return loadChannel();
+    var i = (S.playing.i + 1) % ch.videos.length;
+    if (ch.type === "mp4") { S.playing = { ch: ch, i: i, start: now(), offset: 0 }; return startMp4(ch.videos[i], 0, S.tuneGen); }
+    playVideoItem(ch, i, 0, now(), S.tuneGen);
+  }
+
+  function onYTState(st) {
+    if (st === 1) { // playing
+      endCover(); hide(el.signal);
+      var ch = S.channels[S.idx], data = {};
+      try { data = yt.getVideoData() || {}; } catch (e) {}
+      if (ytKind === "video" && S.playing && !S.playing.learned) {
+        S.playing.learned = true;
+        var it = ch.videos[S.playing.i], key = itemKey(it), d = yt.getDuration();
+        if (d > 0 && Math.abs(d - itemDur(it)) > 2) { durations[key] = d; store.set("durations", durations); }
+        if (data.title && !it.title && titles[key] !== data.title) { titles[key] = data.title; store.set("titles", titles); }
+        if (d > 0 && S.playing.offset > d) { yt.seekTo(S.playing.offset % d, true); }
+      } else if (ytKind === "live") { S.liveTitle = data.title; S.liveTitleFor = ch; }
+      else if (ytKind === "list") {
+        S.listTitle = data.title; S.listTitleFor = ch;
+        try { var pl = yt.getPlaylist(); if (pl && pl.length && S.listSlot % 20 >= pl.length && !S.listFixed) { S.listFixed = true; yt.playVideoAt(S.listSlot % pl.length); } } catch (e) {}
+      }
+      refreshBanner();
+    } else if (st === 0) { // ended
+      if (ytKind === "video") playNext();
+      else if (ytKind === "live") showSignal();
+    }
+  }
+  function onYTError() {
+    var ch = S.channels[S.idx];
+    if (ytKind === "video" && ch.videos.length > 1) { setTimeout(playNext, 800); return; }
+    showSignal();
+  }
+
+  function playMp4(ch, gen) {
+    var s = scheduleAt(ch, now()); if (!s) return showSignal();
+    S.playing = { ch: ch, i: s.i, start: s.start, offset: s.offset };
+    startMp4(ch.videos[s.i], s.offset, gen);
+  }
+  function startMp4(it, offset, gen) {
+    var v = el.h5;
+    v.onloadedmetadata = function () {
+      if (gen !== S.tuneGen) return;
+      if (v.duration && isFinite(v.duration)) {
+        if (Math.abs(v.duration - itemDur(it)) > 2) { durations[itemKey(it)] = v.duration; store.set("durations", durations); }
+        v.currentTime = offset % v.duration;
+      }
+    };
+    v.onplaying = function () { if (gen === S.tuneGen) { endCover(); hide(el.signal); refreshBanner(); } };
+    v.onended = function () { if (gen === S.tuneGen) playNext(); };
+    v.onerror = function () { if (gen === S.tuneGen) showSignal(); };
+    v.src = it.url; v.play().catch(function () {});
+  }
+
+  // ------------------------------------------------------------------ channel-change effects
+  var staticRAF = null;
+  function startCover() {
+    clearTimeout(coverTimer);
+    if (S.effect === "static") { el.stat.style.display = "block"; el.cover.style.display = "none"; runStatic(); }
+    else { el.cover.style.display = "block"; el.stat.style.display = "none"; }
+    coverTimer = setTimeout(function () { endCover(); if (!isPlaying()) showSignal(); }, 12000);
+  }
+  function endCover() {
+    clearTimeout(coverTimer);
+    el.cover.style.display = "none"; el.stat.style.display = "none";
+    if (staticRAF) { cancelAnimationFrame(staticRAF); staticRAF = null; }
+  }
+  function runStatic() {
+    var c = el.stat.getContext("2d"), img = c.createImageData(320, 180), d = img.data;
+    (function frame() {
+      for (var i = 0; i < d.length; i += 4) { var v = Math.random() * 255 | 0; d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255; }
+      c.putImageData(img, 0, 0);
+      staticRAF = requestAnimationFrame(frame);
+    })();
+  }
+  function isPlaying() {
+    var ch = S.channels[S.idx];
+    if (ch && ch.type === "mp4") return !el.h5.paused;
+    try { return yt && yt.getPlayerState && yt.getPlayerState() === 1; } catch (e) { return false; }
+  }
+  function showSignal() {
+    endCover();
+    var st = STYLES[S.style] || STYLES.sat;
+    $(".sig-title").textContent = st.sigTitle; $(".sig-sub").textContent = st.sigSub;
+    if (!el.player.classList.contains("pip")) show(el.signal);
+  }
+
+  // ------------------------------------------------------------------ banner
+  var bannerTimer = null;
+  function showBanner(ms) {
+    refreshBanner(); show(el.banner);
+    clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(function () { hide(el.banner); }, ms || 5000);
+  }
+  function refreshBanner() {
+    var ch = S.channels[S.idx]; if (!ch) return;
+    var p = currentProgram(ch), t = now(), st = STYLES[S.style] || STYLES.sat;
+    $(".b-num").textContent = ch.num;
+    $(".b-call").textContent = ch.call;
+    $(".b-name").textContent = ch.name;
+    $(".b-title").textContent = p.title;
+    $(".b-time").textContent = p.live ? "LIVE" : fmtTime(p.start) + " – " + fmtTime(p.end);
+    var pct = Math.max(0, Math.min(100, (t - p.start) / (p.end - p.start) * 100));
+    $(".b-prog-fill").style.width = pct + "%";
+    $(".b-clock").textContent = fmtTime(t);
+    $(".b-brand").textContent = st.brand;
+  }
+  setInterval(function () { if (!el.banner.classList.contains("hidden")) refreshBanner(); }, 1000);
+
+  // ------------------------------------------------------------------ number entry (keyboards / remotes with digits)
+  var numBuf = "", numTimer = null;
+  function digit(d) {
+    numBuf = (numBuf + d).slice(-4); el.num.textContent = numBuf; show(el.num);
+    clearTimeout(numTimer);
+    numTimer = setTimeout(function () {
+      hide(el.num);
+      var n = parseInt(numBuf, 10); numBuf = "";
+      var i = S.channels.findIndex(function (c) { return c.num === n; });
+      if (i >= 0) { if (S.mode === "guide") closeGuide(); tuneTo(i); } else toast("Channel " + n + " is not available");
+    }, 1500);
+  }
+
+  // ------------------------------------------------------------------ guide
+  var G = { row: 0, top: 0, shift: 0 };
+  var GW = 5400, ROWS = 7;
+  function openGuide() {
+    S.mode = "guide"; hide(el.banner); hide(el.signal); endCover();
+    G.row = S.idx; G.shift = 0;
+    el.player.classList.add("pip");
+    show(el.guide); renderGuide();
+  }
+  function closeGuide() {
+    hide(el.guide); el.player.classList.remove("pip"); S.mode = "watch";
+    if (!isPlaying()) startCover();
+  }
+  function renderGuide() {
+    var st = STYLES[S.style] || STYLES.sat, t = now();
+    var ws = Math.floor(t / 1800) * 1800 + G.shift * 1800, we = ws + GW;
+    if (G.row < G.top) G.top = G.row;
+    if (G.row >= G.top + ROWS) G.top = G.row - ROWS + 1;
+    var d = new Date(ws * 1000);
+    var head = '<div class="gh-day">' + ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()] + " " + (d.getMonth() + 1) + "/" + d.getDate() + '</div><div class="gh-times">';
+    for (var k = 0; k < 3; k++) head += '<div class="gh-t" style="left:' + (k / 3 * 100) + '%">' + fmtTime(ws + k * 1800) + "</div>";
+    $(".g-head").innerHTML = head + "</div>";
+
+    var focusT = G.shift > 0 ? ws : t, rows = "", sel = null;
+    for (var r = G.top; r < Math.min(S.channels.length, G.top + ROWS); r++) {
+      var ch = S.channels[r], progs = programsBetween(ch, ws, we), cells = "";
+      progs.forEach(function (p) {
+        var a = Math.max(p.start, ws), b = Math.min(p.end, we); if (b <= a) return;
+        var isSel = r === G.row && p.start <= focusT && p.end > focusT;
+        if (isSel) sel = { p: p, ch: ch };
+        cells += '<div class="g-p' + (isSel ? " sel" : "") + (p.start < ws && !p.live ? " cont-l" : "") + '" style="left:' + ((a - ws) / GW * 100) + "%;width:" + ((b - a) / GW * 100) + '%"><span>' + esc(p.title) + "</span></div>";
+      });
+      if (G.shift === 0) cells += '<div class="g-now" style="left:' + ((t - ws) / GW * 100) + '%"></div>';
+      rows += '<div class="g-row' + (r === G.row ? " focus" : "") + '"><div class="g-ch"><span class="gc-num">' + ch.num + '</span><span class="gc-call">' + esc(ch.call) + "</span></div><div class=\"g-progs\">" + cells + "</div></div>";
+    }
+    $(".g-rows").innerHTML = rows;
+    $(".g-brand").textContent = st.brand + "  ·  GUIDE";
+    var fc = S.channels[G.row];
+    if (sel) {
+      $(".g-info-title").textContent = sel.p.title;
+      $(".g-info-time").textContent = sel.p.live ? "Live now" : fmtTime(sel.p.start) + " – " + fmtTime(sel.p.end);
+    } else { $(".g-info-title").textContent = fc ? fc.name : ""; $(".g-info-time").textContent = ""; }
+    $(".g-info-chan").textContent = fc ? fc.num + "  " + fc.call + "  ·  " + fc.name : "";
+  }
+  setInterval(function () { if (S.mode === "guide") renderGuide(); }, 15000);
+
+  function guideKey(k) {
+    var n = S.channels.length;
+    if (k === "up") G.row = (G.row - 1 + n) % n;
+    else if (k === "down") G.row = (G.row + 1) % n;
+    else if (k === "chup") G.row = Math.max(0, G.row - ROWS);
+    else if (k === "chdown") G.row = Math.min(n - 1, G.row + ROWS);
+    else if (k === "right") G.shift = Math.min(G.shift + 1, 10);
+    else if (k === "left") G.shift = Math.max(G.shift - 1, 0);
+    else if (k === "enter") { var i = G.row; closeGuide(); if (i !== S.idx) tuneTo(i, { immediate: true }); else showBanner(); return; }
+    else if (k === "back" || k === "guide") { closeGuide(); return; }
+    else if (k === "menu") { closeGuide(); openMenu(); return; }
+    renderGuide();
+  }
+
+  // ------------------------------------------------------------------ generic focus list (menus, forms)
+  var F = { items: [], i: 0, root: null, onBack: null };
+  function setFocusList(root, onBack, startAt) {
+    F.root = root; F.onBack = onBack;
+    F.items = Array.prototype.slice.call(root.querySelectorAll(".f"));
+    F.i = Math.min(startAt || 0, F.items.length - 1); paintFocus();
+  }
+  function paintFocus() {
+    F.items.forEach(function (x, j) { x.classList.toggle("focus", j === F.i); });
+    var cur = F.items[F.i]; if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: "nearest" });
+  }
+  function focusKey(k) {
+    var cur = F.items[F.i];
+    if (k === "up" || k === "left") { F.i = (F.i - 1 + F.items.length) % F.items.length; paintFocus(); }
+    else if (k === "down" || k === "right") { F.i = (F.i + 1) % F.items.length; paintFocus(); }
+    else if (k === "enter" && cur) {
+      if (cur.matches("input,textarea")) { cur.focus(); }
+      else cur.click();
+    } else if (k === "back" && F.onBack) F.onBack();
+  }
+
+  // ------------------------------------------------------------------ menu
+  function openMenu() {
+    S.mode = "menu"; hide(el.banner);
+    var st = STYLES[S.style] || STYLES.sat;
+    var items = [
+      ["Guide", "", function () { closeMenu(); openGuide(); }],
+      ["Cable Style", st.name, function () { closeMenu(); openPicker(); }],
+      ["Channel Change", S.effect === "static" ? "Analog Static" : "Digital (Black)", function () {
+        S.effect = S.effect === "static" ? "digital" : "static"; store.set("effect", S.effect); openMenu();
+        setFocusList($(".panel", el.menu), closeMenu, 2);
+      }],
+      ["Edit Channels", S.channels.length + " channels", function () { closeMenu(); openChannelList(); }],
+      ["Load Channels From URL", "", function () { closeMenu(); openUrlLoader(); }],
+      ["Reset Channels to Default", "", function () {
+        S.channels = normalizeChannels(window.DEFAULT_CHANNELS); saveChannels(); closeMenu(); toast("Channels reset"); tuneTo(0, { immediate: true });
+      }],
+      ["Exit CableBox", "", exitApp]
+    ];
+    if (window.AndroidTV && AndroidTV.checkUpdate) {
+      items.splice(items.length - 1, 0, ["Check for Updates", "v" + AndroidTV.version(), function () { closeMenu(); AndroidTV.checkUpdate(); }]);
+    }
+    var p = $(".panel", el.menu);
+    p.innerHTML = "<h1>Menu</h1>" + items.map(function (it, j) {
+      return '<div class="m-item f" data-j="' + j + '"><span>' + esc(it[0]) + '</span><span class="m-val">' + esc(it[1]) + "</span></div>";
+    }).join("");
+    Array.prototype.forEach.call(p.querySelectorAll(".m-item"), function (node) { node.onclick = function () { items[+node.dataset.j][2](); }; });
+    show(el.menu); setFocusList(p, closeMenu, 0);
+  }
+  function closeMenu() { hide(el.menu); S.mode = "watch"; }
+
+  // ------------------------------------------------------------------ style picker
+  function openPicker(first) {
+    S.mode = "picker"; hide(el.banner);
+    var keys = ["sat", "cable", "hopper"];
+    var p = $(".panel", el.picker);
+    p.innerHTML = "<h1>Choose Your TV Provider Style</h1><h2>You can change this any time from the Menu</h2><div class=\"pk-cards\">" +
+      keys.map(function (k) {
+        return '<div class="pk-card f ' + k + '" data-k="' + k + '"><div class="pk-mock"><div class="mk-bar"></div></div><div class="pk-name">' + STYLES[k].name + '</div><div class="pk-sub">' + STYLES[k].sub + "</div></div>";
+      }).join("") + '</div><div class="pk-hint">◀ ▶ to choose · OK to select</div>';
+    Array.prototype.forEach.call(p.querySelectorAll(".pk-card"), function (node) {
+      node.onclick = function () {
+        setStyle(node.dataset.k); hide(el.picker); S.mode = "watch";
+        if (first) boot(); else showBanner();
+      };
+    });
+    show(el.picker);
+    setFocusList(p, first ? null : function () { hide(el.picker); S.mode = "watch"; }, Math.max(0, keys.indexOf(S.style)));
+  }
+  function setStyle(k) {
+    S.style = k; store.set("style", k);
+    document.body.className = "theme-" + k;
+  }
+
+  // ------------------------------------------------------------------ boot screen
+  function boot() {
+    var st = STYLES[S.style] || STYLES.sat;
+    S.mode = "boot";
+    el.boot.innerHTML = '<div class="bt-logo">' + esc(st.boot) + '</div><div class="bt-sub">' + esc(st.bootSub) + '</div><div class="bt-bar"><div class="bt-fill"></div></div><div class="bt-step"></div>';
+    show(el.boot);
+    var fill = $(".bt-fill", el.boot), step = $(".bt-step", el.boot), n = 0;
+    step.textContent = st.steps[0];
+    setTimeout(function () { fill.style.width = "100%"; }, 50);
+    var iv = setInterval(function () { n++; if (st.steps[n]) step.textContent = st.steps[n]; }, 800);
+    setTimeout(function () {
+      clearInterval(iv); hide(el.boot); S.mode = "watch";
+      var last = store.get("lastChannel", null);
+      var i = S.channels.findIndex(function (c) { return c.num === last; });
+      tuneTo(i >= 0 ? i : 0, { immediate: true });
+    }, 2500);
+  }
+
+  // ------------------------------------------------------------------ channel editor
+  function openChannelList(startAt) {
+    S.mode = "editor"; hide(el.banner);
+    var p = $(".panel", el.editor);
+    p.innerHTML = "<h1>Edit Channels</h1><h2>Pick a channel to change it, or add a new one</h2><div class=\"m-list\">" +
+      '<div class="m-item f" data-a="add"><span>+ Add New Channel</span></div>' +
+      S.channels.map(function (c, j) {
+        return '<div class="m-item f" data-j="' + j + '"><span>' + c.num + "  " + esc(c.call) + "  ·  " + esc(c.name) + '</span><span class="m-val">' + c.type + "</span></div>";
+      }).join("") +
+      '<div class="m-item f" data-a="json"><span>Edit All as Text (JSON)</span></div>' +
+      '<div class="m-item f" data-a="done"><span>Done</span></div></div>';
+    Array.prototype.forEach.call(p.querySelectorAll(".m-item"), function (node) {
+      node.onclick = function () {
+        if (node.dataset.a === "add") openChannelForm(-1);
+        else if (node.dataset.a === "json") openJsonEditor();
+        else if (node.dataset.a === "done") closeEditor();
+        else openChannelForm(+node.dataset.j);
+      };
+    });
+    show(el.editor); setFocusList(p, closeEditor, startAt || 0);
+  }
+  function closeEditor() { hide(el.editor); S.mode = "watch"; if (document.activeElement) document.activeElement.blur(); }
+
+  var TYPES = ["videos", "playlist", "live", "mp4"];
+  var TYPE_HELP = {
+    videos: "YouTube links or video IDs, one per line. They loop on a schedule like real TV.",
+    playlist: "A YouTube playlist link or ID (PL...). A channel link /channel/UC... plays its uploads.",
+    live: "A YouTube channel ID (UC...) or /channel/ link. Plays whatever it is streaming live.",
+    mp4: "Direct video file links (.mp4 / .webm), one per line."
+  };
+  function openChannelForm(j) {
+    var isNew = j < 0;
+    var c = isNew ? { num: (S.channels.length ? S.channels[S.channels.length - 1].num + 1 : 100), call: "NEW", name: "My Channel", type: "videos", videos: [] } : S.channels[j];
+    var type = c.type;
+    var p = $(".panel", el.editor);
+    function srcText() {
+      if (type === "videos") return (c.videos || []).map(function (v) { return v.id ? "https://youtu.be/" + v.id + (v.title ? "  " + v.title : "") : ""; }).join("\n");
+      if (type === "mp4") return (c.videos || []).map(function (v) { return v.url || ""; }).join("\n");
+      if (type === "playlist") return c.list || "";
+      return c.channel || "";
+    }
+    function render() {
+      var multi = type === "videos" || type === "mp4";
+      p.innerHTML = "<h1>" + (isNew ? "Add Channel" : "Edit Channel " + c.num) + "</h1>" +
+        '<div class="f-row"><div><div class="f-label">Number</div><input class="f-input f" id="cf-num" type="number" value="' + c.num + '"></div>' +
+        '<div><div class="f-label">Call Sign</div><input class="f-input f" id="cf-call" maxlength="6" value="' + esc(c.call) + '"></div></div>' +
+        '<div class="f-label">Channel Name</div><input class="f-input f" id="cf-name" value="' + esc(c.name) + '">' +
+        '<div class="m-item f" id="cf-type"><span>Type</span><span class="m-val">◀ ' + type + " ▶</span></div>" +
+        '<div class="f-label">Source</div>' + (multi ? '<textarea class="f-input f" id="cf-src">' + esc(srcText()) + "</textarea>" : '<input class="f-input f" id="cf-src" value="' + esc(srcText()) + '">') +
+        '<div class="f-help">' + TYPE_HELP[type] + "</div>" +
+        '<div class="f-btns"><div class="m-item f" id="cf-save">Save</div>' + (isNew ? "" : '<div class="m-item f" id="cf-del">Delete</div>') + '<div class="m-item f" id="cf-cancel">Cancel</div></div>';
+      $("#cf-type").onclick = function () { keep(); type = TYPES[(TYPES.indexOf(type) + 1) % TYPES.length]; render(); setFocusList(p, back, 3); };
+      $("#cf-save").onclick = save;
+      $("#cf-cancel").onclick = back;
+      if (!isNew) $("#cf-del").onclick = function () { S.channels.splice(j, 1); saveChannels(); toast("Channel deleted"); openChannelList(); };
+    }
+    function keep() { c = Object.assign({}, c, { num: $("#cf-num").value, call: $("#cf-call").value, name: $("#cf-name").value }); }
+    function back() { openChannelList(isNew ? 0 : j + 1); }
+    function save() {
+      var raw = $("#cf-src").value, nc = { num: $("#cf-num").value, call: $("#cf-call").value, name: $("#cf-name").value, type: type, block: c.block };
+      if (type === "videos") nc.videos = raw.split(/\n+/).map(function (l) { var id = parseYouTubeId(l.split(/\s+/)[0]); var t = l.replace(/^\S+\s*/, "").trim(); var old = (c.videos || []).filter(function (v) { return v.id === id; })[0]; return id ? { id: id, title: t || (old && old.title) || "", dur: old && old.dur } : null; }).filter(Boolean);
+      else if (type === "mp4") nc.videos = raw.split(/\n+/).map(function (l) { return l.trim(); }).filter(Boolean).map(function (u) { return { url: u }; });
+      else if (type === "playlist") nc.list = parseListId(raw);
+      else nc.channel = parseChannelId(raw);
+      var n = normalizeChannels([nc])[0];
+      if (!n.num) return toast("Enter a channel number");
+      if ((type === "videos" || type === "mp4") && !n.videos.length) return toast("Add at least one video");
+      if (isNew) S.channels.push(n); else S.channels[j] = n;
+      S.channels = normalizeChannels(S.channels); saveChannels();
+      toast("Channel " + n.num + " saved");
+      var ni = S.channels.findIndex(function (x) { return x.num === n.num; });
+      closeEditor(); tuneTo(ni, { immediate: true });
+    }
+    render(); setFocusList(p, back, 0);
+  }
+
+  function openJsonEditor() {
+    var p = $(".panel", el.editor);
+    p.innerHTML = "<h1>Edit Channels (JSON)</h1>" +
+      '<textarea class="f-input f" id="cj" style="height:420px;width:1000px">' + esc(JSON.stringify(S.channels, null, 1)) + "</textarea>" +
+      '<div class="f-btns"><div class="m-item f" id="cj-save">Save</div><div class="m-item f" id="cj-cancel">Cancel</div></div>';
+    $("#cj-save").onclick = function () {
+      try { var list = JSON.parse($("#cj").value); if (!Array.isArray(list)) throw 0; S.channels = normalizeChannels(list); saveChannels(); toast("Saved " + S.channels.length + " channels"); closeEditor(); tuneTo(0, { immediate: true }); }
+      catch (e) { toast("That text isn't valid channel JSON"); }
+    };
+    $("#cj-cancel").onclick = function () { openChannelList(); };
+    setFocusList(p, function () { openChannelList(); }, 1);
+  }
+
+  function openUrlLoader() {
+    S.mode = "editor"; hide(el.banner);
+    var p = $(".panel", el.editor);
+    p.innerHTML = "<h1>Load Channels From URL</h1><h2>Link to a channels JSON file (e.g. a GitHub Gist \"Raw\" link)</h2>" +
+      '<input class="f-input f" id="cu" value="' + esc(store.get("channelUrl", "")) + '" placeholder="https://...">' +
+      '<div class="f-btns"><div class="m-item f" id="cu-go">Load</div><div class="m-item f" id="cu-cancel">Cancel</div></div>';
+    $("#cu-go").onclick = function () {
+      var url = $("#cu").value.trim(); if (!url) return toast("Enter a URL first");
+      store.set("channelUrl", url); toast("Loading...");
+      fetch(url, { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (list) {
+        if (list && list.channels) list = list.channels;
+        if (!Array.isArray(list)) throw 0;
+        S.channels = normalizeChannels(list); saveChannels(); toast("Loaded " + S.channels.length + " channels"); closeEditor(); tuneTo(0, { immediate: true });
+      }).catch(function () { toast("Couldn't load channels from that link"); });
+    };
+    $("#cu-cancel").onclick = closeEditor;
+    show(el.editor); setFocusList(p, closeEditor, 0);
+  }
+
+  // ------------------------------------------------------------------ misc UI
+  function show(n) { n.classList.remove("hidden"); }
+  function hide(n) { n.classList.add("hidden"); }
+  var toastTimer = null;
+  function toast(msg) { el.toast.textContent = msg; show(el.toast); clearTimeout(toastTimer); toastTimer = setTimeout(function () { hide(el.toast); }, 2500); }
+  function exitApp() {
+    if (window.AndroidTV && AndroidTV.exit) AndroidTV.exit();
+    else { closeMenu(); toast("Close this browser tab to exit"); }
+  }
+  function togglePause() {
+    var ch = S.channels[S.idx];
+    if (ch && ch.type === "mp4") { if (el.h5.paused) el.h5.play(); else el.h5.pause(); return; }
+    try { if (yt.getPlayerState() === 1) yt.pauseVideo(); else yt.playVideo(); } catch (e) {}
+  }
+
+  // ------------------------------------------------------------------ input
+  function keyName(e) {
+    var k = e.key, c = e.keyCode;
+    if (k === "ArrowUp" || c === 38) return "up";
+    if (k === "ArrowDown" || c === 40) return "down";
+    if (k === "ArrowLeft" || c === 37) return "left";
+    if (k === "ArrowRight" || c === 39) return "right";
+    if (k === "Enter" || c === 13 || c === 23) return "enter";
+    if (k === "Escape" || k === "Backspace" || k === "GoBack" || k === "BrowserBack" || c === 4 || c === 27 || c === 8) return "back";
+    if (k === "ContextMenu" || c === 82 || c === 93 || k === "m") return "menu";
+    if (k === "PageUp" || k === "ChannelUp" || k === "MediaFastForward" || k === "MediaTrackNext" || c === 427 || c === 228 || c === 417) return "chup";
+    if (k === "PageDown" || k === "ChannelDown" || k === "MediaRewind" || k === "MediaTrackPrevious" || c === 428 || c === 227 || c === 412) return "chdown";
+    if (k === "MediaPlayPause" || k === " " || c === 179 || c === 85) return "playpause";
+    if (k === "g" || k === "Guide" || c === 458) return "guide";
+    if (k === "i" || k === "Info" || c === 457) return "info";
+    if (/^[0-9]$/.test(k)) return "d" + k;
+    return null;
+  }
+
+  function handle(k) {
+    if (!k) return false;
+    if (S.mode === "boot") return true;
+    if (k.charAt(0) === "d" && k.length === 2 && (S.mode === "watch" || S.mode === "guide")) { digit(k.charAt(1)); return true; }
+    if (S.mode === "guide") { guideKey(k); return true; }
+    if (S.mode === "menu" || S.mode === "picker" || S.mode === "editor") { if (k === "menu" && S.mode === "menu") closeMenu(); else focusKey(k); return true; }
+    // watching TV
+    switch (k) {
+      case "up": case "chup": tuneTo(S.idx + 1); break;
+      case "down": case "chdown": tuneTo(S.idx - 1); break;
+      case "left": tuneTo(S.prevIdx); break;               // "Last" / "Prev" channel
+      case "right": case "info": showBanner(7000); break;
+      case "enter": case "guide": openGuide(); break;
+      case "menu": case "back": openMenu(); break;
+      case "playpause": togglePause(); break;
+    }
+    return true;
+  }
+
+  document.addEventListener("keydown", function (e) {
+    var a = document.activeElement;
+    if (a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA")) {
+      // typing in a field: Esc/Back leaves the field, Enter leaves single-line fields
+      if (e.key === "Escape" || e.keyCode === 4 || (e.key === "Enter" && a.tagName === "INPUT")) { a.blur(); e.preventDefault(); }
+      return;
+    }
+    var k = keyName(e);
+    if (k && handle(k)) e.preventDefault();
+  });
+
+  // Called by the Fire TV app for remote buttons the web page can't see on its own (Back, Menu, media keys)
+  window.tvKey = function (k) {
+    var a = document.activeElement;
+    if (k === "back" && a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA")) { a.blur(); return true; }
+    return handle(k);
+  };
+
+  // debug helper (open dev tools and type cableboxDebug())
+  window.cableboxDebug = function () {
+    var r = { mode: S.mode, channel: S.channels[S.idx] && S.channels[S.idx].num, kind: ytKind };
+    try { r.state = yt.getPlayerState(); r.time = yt.getCurrentTime(); r.title = (yt.getVideoData() || {}).title; } catch (e) {}
+    return r;
+  };
+
+  // ------------------------------------------------------------------ start
+  if (S.style && STYLES[S.style]) { setStyle(S.style); boot(); }
+  else { setStyle("sat"); openPicker(true); }
+})();

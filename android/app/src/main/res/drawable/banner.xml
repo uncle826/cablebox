@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp" android:height="180dp"
+    android:viewportWidth="320" android:viewportHeight="180">
+    <path android:fillColor="#0B2453" android:pathData="M0,0h320v180h-320z" />
+    <path android:fillColor="#1D4F95" android:pathData="M0,0h320v60h-320z" />
+    <!-- antennas -->
+    <path android:strokeColor="#DDDDDD" android:strokeWidth="4" android:pathData="M160,38 L128,8 M160,38 L192,8" />
+    <!-- cabinet -->
+    <path android:fillColor="#5A3B22" android:pathData="M88,38h144a10,10 0 0 1 10,10v104a10,10 0 0 1 -10,10h-144a10,10 0 0 1 -10,-10v-104a10,10 0 0 1 10,-10z" />
+    <!-- screen color bars -->
+    <path android:fillColor="#C0C0C0" android:pathData="M96,50h16v80h-16z" />
+    <path android:fillColor="#C0C000" android:pathData="M112,50h16v80h-16z" />
+    <path android:fillColor="#00C0C0" android:pathData="M128,50h16v80h-16z" />
+    <path android:fillColor="#00C000" android:pathData="M144,50h16v80h-16z" />
+    <path android:fillColor="#C000C0" android:pathData="M160,50h16v80h-16z" />
+    <path android:fillColor="#C00000" android:pathData="M176,50h16v80h-16z" />
+    <path android:fillColor="#0000C0" android:pathData="M192,50h16v80h-16z" />
+    <!-- side panel knobs -->
+    <path android:fillColor="#222222" android:pathData="M212,50h22v100h-22z" />
+    <path android:fillColor="#BBBBBB" android:pathData="M223,66m-7,0a7,7 0 1,0 14,0a7,7 0 1,0 -14,0" />
+    <path android:fillColor="#BBBBBB" android:pathData="M223,92m-7,0a7,7 0 1,0 14,0a7,7 0 1,0 -14,0" />
+    <path android:fillColor="#FFD84D" android:pathData="M96,136h112v14h-112z" />
+</vector>
