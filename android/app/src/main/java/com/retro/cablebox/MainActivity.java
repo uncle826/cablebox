@@ -38,6 +38,10 @@ public class MainActivity extends Activity {
     private WebView hdView;            // HD Test: YouTube player as its own page
     private android.widget.FrameLayout root;
     private Updater updater;
+    private NativePlayer nat;          // Android's own video player, for the free live channels
+
+    /** Run JavaScript in the app's page (UI thread only). */
+    void js(String code) { if (web != null) web.evaluateJavascript(code, null); }
 
     /** Remembers why the app last closed unexpectedly (shown in Menu > Video Info). */
     void noteCrash(String what) {
@@ -116,7 +120,9 @@ public class MainActivity extends Activity {
         web.loadUrl(START_URL);
         root = new android.widget.FrameLayout(this);
         root.addView(web);
+        web.setTranslationZ(1);   // native video goes behind (0) or, as a mini-TV, in front (2)
         setContentView(root);
+        nat = new NativePlayer(this, root, web);
 
         // On every launch, quietly check GitHub for a newer version
         updater = new Updater(this);
@@ -167,9 +173,9 @@ public class MainActivity extends Activity {
         return true;
     }
 
-    @Override protected void onPause() { super.onPause(); web.onPause(); }
-    @Override protected void onResume() { super.onResume(); web.onResume(); }
-    @Override protected void onDestroy() { closeHdTest(); if (web != null) web.destroy(); super.onDestroy(); }
+    @Override protected void onPause() { super.onPause(); web.onPause(); if (nat != null) nat.pause(); }
+    @Override protected void onResume() { super.onResume(); web.onResume(); if (nat != null) nat.resume(); }
+    @Override protected void onDestroy() { closeHdTest(); if (nat != null) nat.release(); if (web != null) web.destroy(); super.onDestroy(); }
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         if (level >= TRIM_MEMORY_RUNNING_CRITICAL) noteCrash("warning: Fire OS reported very low memory (level " + level + ")");
@@ -200,9 +206,37 @@ public class MainActivity extends Activity {
         h.put("Referer", "https://" + HOST + "/");
         hdView.loadUrl("https://www.youtube.com/embed/" + videoId + "?autoplay=1&controls=0&rel=0&iv_load_policy=3&playsinline=1&start=" + start, h);
         root.addView(hdView);
+        hdView.setTranslationZ(3);
+        if (nat != null) nat.pause();
     }
 
     private class Bridge {
+        // ---- native player for the free live channels
+        @JavascriptInterface
+        public void nplay(final String url) { runOnUiThread(new Runnable() { public void run() { nat.play(url); } }); }
+        @JavascriptInterface
+        public void nstop() { runOnUiThread(new Runnable() { public void run() { nat.stop(); } }); }
+        @JavascriptInterface
+        public void npause() { runOnUiThread(new Runnable() { public void run() { nat.togglePause(); } }); }
+        @JavascriptInterface
+        public void nrect(final int x, final int y, final int w, final int h, final boolean front) {
+            runOnUiThread(new Runnable() { public void run() { nat.rect(x, y, w, h, front); } });
+        }
+        private volatile String natInfo = "";
+        @JavascriptInterface
+        public String ninfo() {
+            runOnUiThread(new Runnable() { public void run() { natInfo = nat.info(); } });
+            return natInfo;
+        }
+
+        // ---- free channels (Pluto TV, Samsung TV Plus) with their TV schedules
+        @JavascriptInterface
+        public String freeChannels() { return FreeChannels.cached(MainActivity.this); }
+        @JavascriptInterface
+        public void loadFree(boolean force) { FreeChannels.refresh(MainActivity.this, force); }
+        @JavascriptInterface
+        public String freeError() { return FreeChannels.lastError; }
+
         @JavascriptInterface
         public void exit() { runOnUiThread(new Runnable() { public void run() { finish(); } }); }
 

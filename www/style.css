@@ -302,3 +302,6 @@ textarea.f-input { height: 150px; font-size: 16px; font-family: Consolas, monosp
 .ls-btn { background: linear-gradient(#e0263f, #a50d24); color: #fff; font-size: 22px; font-weight: bold; padding: 12px 38px;
   border-radius: 6px; border: 2px solid #fff; box-shadow: 0 0 12px rgba(200,16,46,.6); }
 .ls-press { margin-top: 18px; font-size: 18px; color: #9da2ac; }
+
+/* free-channel logos in the guide */
+.gc-logo img { max-width: 100%; max-height: 100%; object-fit: contain; }

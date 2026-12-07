@@ -44,7 +44,9 @@
   var S = {
     style: savedStyle,
     effect: store.get("effect", "signal"),
-    channels: normalizeChannels(store.get("channels", null) || window.DEFAULT_CHANNELS || []),
+    user: normalizeChannels(store.get("channels", null) || window.DEFAULT_CHANNELS || []),   // your own channels
+    channels: [],           // your channels + free live channels, in channel-number order
+    freeSel: store.get("freeSel", "both"),
     idx: 0, prevIdx: 0,
     mode: "watch",          // watch | guide | menu | picker | editor | boot
     tuneGen: 0,
@@ -127,7 +129,54 @@
     out.sort(function (a, b) { return a.num - b.num; });
     return out;
   }
-  function saveChannels() { store.set("channels", S.channels); }
+  function saveChannels() { store.set("channels", S.user); rebuildChannels(); }
+
+  // ------------------------------------------------------------------ free live channels (Pluto TV, Samsung TV Plus)
+  // The Fire TV app downloads the channel lists and their real TV schedules; they play in Android's own video player.
+  var FREE_SEL = { both: "Pluto TV + Samsung TV Plus", pluto: "Pluto TV only", samsung: "Samsung TV Plus only", off: "Off" };
+  if (!FREE_SEL[S.freeSel]) S.freeSel = "both";
+  var free = [], freeInfo = "";
+  function hasFree() { return !!(window.AndroidTV && AndroidTV.freeChannels); }
+  function callSign(n) {
+    var w = n.replace(/^Pluto TV\s*/i, "").replace(/[^A-Za-z0-9 ]/g, " ").trim().split(/\s+/).filter(Boolean);
+    if (!w.length) return "FREE";
+    if (w.length === 1) return w[0].slice(0, 4).toUpperCase();
+    if (/^[A-Z0-9]{2,4}$/.test(w[0])) return (w[0] + w[1].charAt(0)).slice(0, 5).toUpperCase();
+    return w.map(function (x) { return x.charAt(0); }).join("").slice(0, 4).toUpperCase();
+  }
+  function buildFree() {
+    free = []; freeInfo = "";
+    if (!hasFree()) return;
+    var d = null; try { d = JSON.parse(AndroidTV.freeChannels() || "null"); } catch (e) {}
+    if (!d || !d.lists) { freeInfo = "not downloaded yet"; return; }
+    d.lists.forEach(function (l) {
+      freeInfo += (freeInfo ? ", " : "") + l.src + " " + l.ch.length;
+      if (S.freeSel !== "both" && S.freeSel !== l.key) return;
+      l.ch.forEach(function (c, i) {
+        free.push({ num: l.base + i, call: callSign(c.name), name: c.name, type: "iptv", url: c.url, logo: c.logo, src: l.src,
+          progs: (c.p || []).map(function (p) { return { title: p[2], start: p[0], end: p[1] }; }) });
+      });
+    });
+    freeInfo += " (updated " + fmtTime(d.t) + ")";
+  }
+  // returns true if the channel being watched is no longer in the list
+  function rebuildChannels() {
+    var cur = S.channels[S.idx], num = cur ? cur.num : null, mine = {};
+    S.user.forEach(function (c) { mine[c.num] = 1; });
+    S.channels = S.user.concat(free.filter(function (c) { return !mine[c.num]; }));
+    S.channels.sort(function (x, y) { return x.num - y.num; });
+    var i = S.channels.findIndex(function (c) { return c.num === num; });
+    if (S.prevIdx >= S.channels.length) S.prevIdx = 0;
+    if (i >= 0) { S.idx = i; return false; }
+    S.idx = Math.min(S.idx, Math.max(0, S.channels.length - 1));
+    return num != null;
+  }
+  window.onFreeChannels = function () {
+    var had = free.length;
+    buildFree(); rebuildChannels();
+    if (S.mode === "guide") renderGuide();
+    if (!had && free.length) toast(free.length + " free channels added - channel 1000 and up");
+  };
 
   // ------------------------------------------------------------------ schedule
   function itemKey(it) { return it.id || it.url; }
@@ -144,6 +193,10 @@
     return { i: i, offset: p, start: t - p, end: t - p + itemDur(items[i]) };
   }
   function programsBetween(ch, t0, t1) {
+    if (ch.type === "iptv") {
+      var ps = ch.progs.filter(function (p) { return p.end > t0 && p.start < t1; });
+      return ps.length ? ps : [{ title: ch.name, start: Math.floor(t0 / 1800) * 1800, end: t1 + 3600 }];
+    }
     if (ch.type === "live") return [{ title: "LIVE: " + ch.name, start: t0 - 3600, end: t1 + 3600, live: true }];
     if (ch.type === "playlist") return [{ title: ch.block || (ch.name + " Marathon"), start: Math.floor(t0 / 3600) * 3600, end: Math.floor(t0 / 3600) * 3600 + 7200 * 4 }];
     var s = scheduleAt(ch, t0); if (!s) return [{ title: "No programming", start: t0, end: t1 }];
@@ -165,6 +218,10 @@
   }
   function currentProgram(ch) {
     var t = now();
+    if (ch.type === "iptv") {
+      for (var k = 0; k < ch.progs.length; k++) if (ch.progs[k].start <= t && ch.progs[k].end > t) return ch.progs[k];
+      return { title: ch.name, start: Math.floor(t / 1800) * 1800, end: Math.floor(t / 1800) * 1800 + 1800 };
+    }
     if (ch.type === "live") return { title: S.liveTitle && S.liveTitleFor === ch ? S.liveTitle : "LIVE: " + ch.name, start: Math.floor(t / 1800) * 1800, end: Math.floor(t / 1800) * 1800 + 1800, live: true };
     if (ch.type === "playlist") return { title: S.listTitle && S.listTitleFor === ch ? S.listTitle : ch.name, start: Math.floor(t / 1800) * 1800, end: Math.floor(t / 1800) * 1800 + 1800 };
     if (S.playing && S.playing.ch === ch) { var it = ch.videos[S.playing.i]; return { title: itemTitle(it), start: S.playing.start, end: S.playing.start + itemDur(it) }; }
@@ -192,7 +249,17 @@
     p.width = Math.round(box[2] * view.sc) + "px";
     p.height = Math.round(box[3] * view.sc) + "px";
     el.player.classList.toggle("pip", !!r);
+    // Android's own player (free channels): behind the page full screen, or in front of it as the mini-TV
+    if (nat.on) AndroidTV.nrect(parseInt(p.left, 10), parseInt(p.top, 10), r ? parseInt(p.width, 10) : 0, parseInt(p.height, 10), !!r);
   }
+  var nat = { on: false, playing: false, last: null };
+  window.onNative = function (s) {
+    nat.last = s;
+    if (!nat.on) return;
+    nat.playing = s.st === "playing";
+    if (s.st === "playing") { endCover(); hide(el.signal); refreshBanner(); }
+    else if (s.st === "error" || s.st === "ended") showSignal();
+  };
   window.addEventListener("resize", fit);
 
   // ------------------------------------------------------------------ player
@@ -207,6 +274,7 @@
     ytKind = null;
   }
   function stopAll() {
+    if (nat.on) { nat.on = false; nat.playing = false; AndroidTV.nstop(); }
     try { el.h5.pause(); el.h5.removeAttribute("src"); el.h5.load(); } catch (e) {}
     if (yt && yt.stopVideo) { try { yt.stopVideo(); } catch (e) {} }
   }
@@ -247,6 +315,11 @@
     stopAll(); relay.src = null;
     el.player.classList.toggle("mp4", ch.type === "mp4");
     if (ch.type === "mp4") { destroyYT(); return playMp4(ch, gen); }
+    if (ch.type === "iptv") {
+      destroyYT(); el.player.classList.remove("mp4");
+      nat.on = true; nat.playing = false; AndroidTV.nplay(ch.url); placePlayer();
+      return;
+    }
     if (!ytApiReady || !window.YT || !YT.Player) { pendingTune = true; return; }
 
     if (ch.type === "live") {
@@ -363,6 +436,7 @@
   }
   function isPlaying() {
     var ch = S.channels[S.idx];
+    if (ch && ch.type === "iptv") return nat.playing;
     if (ch && ch.type === "mp4") return !el.h5.paused;
     if (relay.src) return !el.h5.paused;
     try { return yt && yt.getPlayerState && yt.getPlayerState() === 1; } catch (e) { return false; }
@@ -467,7 +541,7 @@
         cells += '<div class="g-p' + (isSel ? " sel" : "") + (p.start < ws && !p.live ? " cont-l" : "") + '" style="left:' + ((a - ws) / GW * 100) + "%;width:" + ((b - a) / GW * 100) + '%"><span>' + esc(p.title) + "</span></div>";
       });
       if (G.shift === 0) cells += '<div class="g-now" style="left:' + ((t - ws) / GW * 100) + '%"></div>';
-      rows += '<div class="g-row' + (r === G.row ? " focus" : "") + '"><div class="g-ch"><span class="gc-logo">' + esc(ch.call) +
+      rows += '<div class="g-row' + (r === G.row ? " focus" : "") + '"><div class="g-ch"><span class="gc-logo">' + (ch.logo ? '<img src="' + esc(ch.logo) + '" alt="">' : esc(ch.call)) +
         '</span><span class="gc-meta"><span class="gc-num">' + ch.num + '</span><span class="gc-call">' + esc(ch.call) + '</span><span class="gc-hd">HD</span></span></div><div class="g-progs">' + cells + "</div></div>";
     }
     $(".g-rows").innerHTML = rows;
@@ -479,7 +553,7 @@
       $(".g-info-title").textContent = sel.p.title;
       $(".g-info-time").textContent = sel.p.live ? "Live now" : fmtTime(sel.p.start) + " – " + fmtTime(sel.p.end);
     } else { $(".g-info-title").textContent = fc ? fc.name : ""; $(".g-info-time").textContent = ""; }
-    $(".g-info-sub").textContent = fc ? fc.name : "";
+    $(".g-info-sub").textContent = fc ? fc.name + (fc.src ? "  ·  Free on " + fc.src : "") : "";
     $(".g-info-chan").textContent = fc ? fc.num + "  " + fc.call + (st.logo ? "" : "  ·  " + fc.name) : "";
   }
   setInterval(function () { if (S.mode === "guide") renderGuide(); }, 15000);
@@ -533,10 +607,16 @@
       ["Channel Change", EFFECTS[S.effect], function () {
         var ks = Object.keys(EFFECTS); S.effect = ks[(ks.indexOf(S.effect) + 1) % ks.length]; store.set("effect", S.effect); openMenu(2);
       }, "⚙️", "Channel Change"],
-      ["Edit Channels", S.channels.length + " channels", function () { closeMenu(); openChannelList(); }, "✏️", "Edit Channels"],
+      ["Free Channels", FREE_SEL[S.freeSel], function () {
+        var ks = Object.keys(FREE_SEL); S.freeSel = ks[(ks.indexOf(S.freeSel) + 1) % ks.length]; store.set("freeSel", S.freeSel);
+        buildFree(); var gone = rebuildChannels(); openMenu(menuIndex("Free Channels"));
+        if (gone) tuneTo(S.idx, { immediate: true });
+        if (S.freeSel !== "off" && !free.length) { toast("Downloading free channels..."); AndroidTV.loadFree(true); }
+      }, "📡", "Free TV"],
+      ["Edit Channels", S.user.length + " channels", function () { closeMenu(); openChannelList(); }, "✏️", "Edit Channels"],
       ["Load Channels From URL", "", function () { closeMenu(); openUrlLoader(); }, "🌐", "Load Channels"],
       ["Reset Channels to Default", "", function () {
-        S.channels = normalizeChannels(window.DEFAULT_CHANNELS); saveChannels(); closeMenu(); toast("Channels reset"); tuneTo(0, { immediate: true });
+        S.user = normalizeChannels(window.DEFAULT_CHANNELS); saveChannels(); closeMenu(); toast("Channels reset"); tuneTo(0, { immediate: true });
       }, "↩️", "Reset Channels"],
       ["Video Mode", VIDEO_MODES[S.videoMode], function () {
         var ks = Object.keys(VIDEO_MODES); setVideoMode(ks[(ks.indexOf(S.videoMode) + 1) % ks.length]); openMenu(menuIndex("Video Mode"));
@@ -546,6 +626,7 @@
       ["Exit Retro Dish", "", exitApp, "⏻", "Exit"]
     ];
     if (!(window.AndroidTV && AndroidTV.hdTest)) items = items.filter(function (it) { return it[0] !== "HD Test"; });
+    if (!hasFree()) items = items.filter(function (it) { return it[0] !== "Free Channels"; });
     if (window.AndroidTV && AndroidTV.checkUpdate) {
       items.splice(items.length - 1, 0, ["Check for Updates", "v" + AndroidTV.version(), function () { closeMenu(); AndroidTV.checkUpdate(); }, "🔄", "Updates"]);
     }
@@ -559,7 +640,7 @@
         '<div class="dm-bar"><span>MAIN MENU</span><span class="dm-date">' + DAYS[d.getDay()] + " " + ("0" + (d.getMonth() + 1)).slice(-2) + "/" + ("0" + d.getDate()).slice(-2) + "  " + fmtTime(now()).replace(/([ap])$/, " $1m").toUpperCase() + "</span></div>" +
         '<div class="dm-panel"><div class="dm-tiles">' + items.map(function (it, j) {
           return '<div class="dm-tile f dm-c' + (j % 8) + '" data-j="' + j + '"><span class="dm-ico">' + it[3] + '</span><span class="dm-lbl">' + esc(it[4]) + "</span>" +
-            (it[1] && (j === 2 || it[0] === "Video Mode") ? '<span class="dm-val">' + esc(it[1]) + "</span>" : "") + "</div>";
+            (it[1] && (j === 2 || it[0] === "Video Mode" || it[0] === "Free Channels") ? '<span class="dm-val">' + esc(it[1]) + "</span>" : "") + "</div>";
         }).join("") + '</div><div class="dm-help">◀ ▶ ▲ ▼ to move · OK to select · BACK to return to live TV</div></div>';
       setPip("menu");
     } else {
@@ -621,7 +702,7 @@
     var p = $(".panel", el.editor);
     p.innerHTML = "<h1>Edit Channels</h1><h2>Pick a channel to change it, or add a new one</h2><div class=\"m-list\">" +
       '<div class="m-item f" data-a="add"><span>+ Add New Channel</span></div>' +
-      S.channels.map(function (c, j) {
+      S.user.map(function (c, j) {
         return '<div class="m-item f" data-j="' + j + '"><span>' + c.num + "  " + esc(c.call) + "  ·  " + esc(c.name) + '</span><span class="m-val">' + c.type + "</span></div>";
       }).join("") +
       '<div class="m-item f" data-a="json"><span>Edit All as Text (JSON)</span></div>' +
@@ -647,7 +728,7 @@
   };
   function openChannelForm(j) {
     var isNew = j < 0;
-    var c = isNew ? { num: (S.channels.length ? S.channels[S.channels.length - 1].num + 1 : 100), call: "NEW", name: "My Channel", type: "videos", videos: [] } : S.channels[j];
+    var c = isNew ? { num: (S.user.length ? S.user[S.user.length - 1].num + 1 : 100), call: "NEW", name: "My Channel", type: "videos", videos: [] } : S.user[j];
     var type = c.type;
     var p = $(".panel", el.editor);
     function srcText() {
@@ -669,7 +750,7 @@
       $("#cf-type").onclick = function () { keep(); type = TYPES[(TYPES.indexOf(type) + 1) % TYPES.length]; render(); setFocusList(p, back, 3); };
       $("#cf-save").onclick = save;
       $("#cf-cancel").onclick = back;
-      if (!isNew) $("#cf-del").onclick = function () { S.channels.splice(j, 1); saveChannels(); toast("Channel deleted"); openChannelList(); };
+      if (!isNew) $("#cf-del").onclick = function () { S.user.splice(j, 1); saveChannels(); toast("Channel deleted"); openChannelList(); };
     }
     function keep() { c = Object.assign({}, c, { num: $("#cf-num").value, call: $("#cf-call").value, name: $("#cf-name").value }); }
     function back() { openChannelList(isNew ? 0 : j + 1); }
@@ -682,8 +763,8 @@
       var n = normalizeChannels([nc])[0];
       if (!n.num) return toast("Enter a channel number");
       if ((type === "videos" || type === "mp4") && !n.videos.length) return toast("Add at least one video");
-      if (isNew) S.channels.push(n); else S.channels[j] = n;
-      S.channels = normalizeChannels(S.channels); saveChannels();
+      if (isNew) S.user.push(n); else S.user[j] = n;
+      S.user = normalizeChannels(S.user); saveChannels();
       toast("Channel " + n.num + " saved");
       var ni = S.channels.findIndex(function (x) { return x.num === n.num; });
       closeEditor(); tuneTo(ni, { immediate: true });
@@ -694,10 +775,10 @@
   function openJsonEditor() {
     var p = $(".panel", el.editor);
     p.innerHTML = "<h1>Edit Channels (JSON)</h1>" +
-      '<textarea class="f-input f" id="cj" style="height:420px;width:1000px">' + esc(JSON.stringify(S.channels, null, 1)) + "</textarea>" +
+      '<textarea class="f-input f" id="cj" style="height:420px;width:1000px">' + esc(JSON.stringify(S.user, null, 1)) + "</textarea>" +
       '<div class="f-btns"><div class="m-item f" id="cj-save">Save</div><div class="m-item f" id="cj-cancel">Cancel</div></div>';
     $("#cj-save").onclick = function () {
-      try { var list = JSON.parse($("#cj").value); if (!Array.isArray(list)) throw 0; S.channels = normalizeChannels(list); saveChannels(); toast("Saved " + S.channels.length + " channels"); closeEditor(); tuneTo(0, { immediate: true }); }
+      try { var list = JSON.parse($("#cj").value); if (!Array.isArray(list)) throw 0; S.user = normalizeChannels(list); saveChannels(); toast("Saved " + S.user.length + " channels"); closeEditor(); tuneTo(0, { immediate: true }); }
       catch (e) { toast("That text isn't valid channel JSON"); }
     };
     $("#cj-cancel").onclick = function () { openChannelList(); };
@@ -716,7 +797,7 @@
       fetch(url, { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (list) {
         if (list && list.channels) list = list.channels;
         if (!Array.isArray(list)) throw 0;
-        S.channels = normalizeChannels(list); saveChannels(); toast("Loaded " + S.channels.length + " channels"); closeEditor(); tuneTo(0, { immediate: true });
+        S.user = normalizeChannels(list); saveChannels(); toast("Loaded " + S.user.length + " channels"); closeEditor(); tuneTo(0, { immediate: true });
       }).catch(function () { toast("Couldn't load channels from that link"); });
     };
     $("#cu-cancel").onclick = closeEditor;
@@ -791,7 +872,8 @@
   function paintStats() {
     var s = lastStats, lines = [];
     var ch = S.channels[S.idx];
-    lines.push("Channel " + (ch ? ch.num + " " + ch.call : "-") + " · player: " + (ch && ch.type === "mp4" ? "mp4" : (ytKind || "none")) + " · app " + (window.AndroidTV && AndroidTV.version ? "v" + AndroidTV.version() : "browser"));
+    lines.push("Channel " + (ch ? ch.num + " " + ch.call : "-") + " · player: " + (ch && (ch.type === "mp4" || ch.type === "iptv") ? ch.type : (ytKind || "none")) + " · app " + (window.AndroidTV && AndroidTV.version ? "v" + AndroidTV.version() : "browser"));
+    if (hasFree()) lines.push("Free channels: " + (freeInfo || "none") + (AndroidTV.freeError() ? " · problem: " + AndroidTV.freeError().slice(0, 120) : "") + (nat.on ? " · Android player: " + AndroidTV.ninfo() : ""));
     var crash = window.AndroidTV && AndroidTV.lastCrash ? AndroidTV.lastCrash() : "";
     if (crash) lines.push("Last unexpected close: " + crash.split("\n")[0].slice(0, 140));
     if (window.AndroidTV && AndroidTV.device) lines.push("Device: " + AndroidTV.device() + " · " + (navigator.userAgent.match(/Chrome\/[\d.]+/) || ["?"])[0]);
@@ -821,6 +903,7 @@
   }
   function togglePause() {
     var ch = S.channels[S.idx];
+    if (ch && ch.type === "iptv") { AndroidTV.npause(); return; }
     if (ch && (ch.type === "mp4" || relay.src)) { if (el.h5.paused) el.h5.play(); else el.h5.pause(); return; }
     try { if (yt.getPlayerState() === 1) yt.pauseVideo(); else yt.playVideo(); } catch (e) {}
   }
@@ -892,6 +975,8 @@
   fit();
   if (!window.AndroidTV) document.body.classList.add("in-browser");
   setVideoMode(S.videoMode, true);
+  buildFree(); rebuildChannels();
+  if (hasFree()) { AndroidTV.loadFree(false); setInterval(function () { AndroidTV.loadFree(false); }, 3600 * 1000); }
   if (S.style && STYLES[S.style]) { setStyle(S.style); boot(); }
   else { setStyle("sat"); openPicker(true); }
 })();
