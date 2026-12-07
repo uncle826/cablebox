@@ -49,6 +49,7 @@ Write-Host "Built dist\CableBox.apk" -ForegroundColor Green
 if ($BuildOnly) { return }
 
 # ---- publish
+$ErrorActionPreference = "Continue"   # git prints normal progress on stderr
 Push-Location $root
 try {
     git add -A
