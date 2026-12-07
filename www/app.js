@@ -43,13 +43,18 @@
   if (savedStyle === "hopper") savedStyle = "dish";   // the old "Satellite DVR" style became DISH
   var S = {
     style: savedStyle,
-    effect: store.get("effect", "digital"),
+    effect: store.get("effect", "signal"),
     channels: normalizeChannels(store.get("channels", null) || window.DEFAULT_CHANNELS || []),
     idx: 0, prevIdx: 0,
     mode: "watch",          // watch | guide | menu | picker | editor | boot
     tuneGen: 0,
     videoMode: store.get("videoMode", "auto")   // auto | sd | hd  (see Menu > Video Mode)
   };
+  // the old "fuzzy static" choice now shows the Signal Loss screen instead (asked for in v1.7)
+  if (S.effect === "static" && !store.get("effectV2", false)) { S.effect = "signal"; store.set("effect", "signal"); }
+  store.set("effectV2", true);
+  var EFFECTS = { signal: "Signal Loss Screen", digital: "Digital (Black)", static: "Analog Static" };
+  if (!EFFECTS[S.effect]) S.effect = "signal";
   var VIDEO_MODES = { auto: "Auto", sd: "SD (older Fire Sticks)", hd: "HD (newer Fire Sticks)" };
   if (!VIDEO_MODES[S.videoMode]) S.videoMode = "auto";
   // Older Fire Sticks (Fire OS 5) decode YouTube's streamed video but never show it, so on those we ask
@@ -337,11 +342,14 @@
   function startCover() {
     clearTimeout(coverTimer);
     if (S.effect === "static") { el.stat.style.display = "block"; el.cover.style.display = "none"; runStatic(); }
+    else if (S.effect === "signal") { el.cover.style.display = "block"; el.stat.style.display = "none"; showLoss(); lossCover = true; }
     else { el.cover.style.display = "block"; el.stat.style.display = "none"; }
     coverTimer = setTimeout(function () { endCover(); if (!isPlaying()) showSignal(); }, 12000);
   }
+  var lossCover = false;
   function endCover() {
     clearTimeout(coverTimer);
+    if (lossCover) { lossCover = false; hide(el.signal); }
     el.cover.style.display = "none"; el.stat.style.display = "none";
     if (staticRAF) { cancelAnimationFrame(staticRAF); staticRAF = null; }
   }
@@ -362,9 +370,24 @@
   function showSignal() {
     endCover();
     var st = STYLES[S.style] || STYLES.sat;
+    if (S.effect === "signal") return showLoss();
+    el.signal.classList.remove("loss");
     $(".sig-title").textContent = st.sigTitle; $(".sig-sub").textContent = st.sigSub;
     if (!S.pip) show(el.signal);
   }
+  // "Signal Loss" screen, in the style of a 2010s satellite receiver error screen
+  function showLoss() {
+    var st = STYLES[S.style] || STYLES.sat, l = $("#loss");
+    if (l.dataset.style !== S.style) {
+      $(".ls-logo", l).innerHTML = logoHtml(st);
+      $(".ls-title", l).textContent = "015 - " + (S.style === "dish" ? "DISH " : "") + "Signal Loss";
+      l.dataset.style = S.style;
+    }
+    $(".ls-clock", l).textContent = fmtTime(now());
+    el.signal.classList.add("loss");
+    if (!S.pip) show(el.signal);
+  }
+  setInterval(function () { if (el.signal.classList.contains("loss") && !el.signal.classList.contains("hidden")) $(".ls-clock").textContent = fmtTime(now()); }, 5000);
 
   // ------------------------------------------------------------------ banner
   var bannerTimer = null;
@@ -507,8 +530,8 @@
     var items = [
       ["Guide", "", function () { closeMenu(); openGuide(); }, "📺", "Guide"],
       ["Cable Style", st.name, function () { closeMenu(); openPicker(); }, "🎨", "TV Style"],
-      ["Channel Change", S.effect === "static" ? "Analog Static" : "Digital (Black)", function () {
-        S.effect = S.effect === "static" ? "digital" : "static"; store.set("effect", S.effect); openMenu(2);
+      ["Channel Change", EFFECTS[S.effect], function () {
+        var ks = Object.keys(EFFECTS); S.effect = ks[(ks.indexOf(S.effect) + 1) % ks.length]; store.set("effect", S.effect); openMenu(2);
       }, "⚙️", "Channel Change"],
       ["Edit Channels", S.channels.length + " channels", function () { closeMenu(); openChannelList(); }, "✏️", "Edit Channels"],
       ["Load Channels From URL", "", function () { closeMenu(); openUrlLoader(); }, "🌐", "Load Channels"],
@@ -518,9 +541,11 @@
       ["Video Mode", VIDEO_MODES[S.videoMode], function () {
         var ks = Object.keys(VIDEO_MODES); setVideoMode(ks[(ks.indexOf(S.videoMode) + 1) % ks.length]); openMenu(menuIndex("Video Mode"));
       }, "🎬", "Video Mode"],
+      ["HD Test", "experimental", hdTest, "🧪", "HD Test"],
       ["Video Info", S.showStats ? "On" : "Off", function () { closeMenu(); toggleStats(); }, "ℹ️", "Video Info"],
       ["Exit Retro Dish", "", exitApp, "⏻", "Exit"]
     ];
+    if (!(window.AndroidTV && AndroidTV.hdTest)) items = items.filter(function (it) { return it[0] !== "HD Test"; });
     if (window.AndroidTV && AndroidTV.checkUpdate) {
       items.splice(items.length - 1, 0, ["Check for Updates", "v" + AndroidTV.version(), function () { closeMenu(); AndroidTV.checkUpdate(); }, "🔄", "Updates"]);
     }
@@ -726,7 +751,7 @@
   function startRelay(src, t) {
     var gen = S.tuneGen, v = el.h5;
     relay.src = src;
-    try { yt.mute(); yt.pauseVideo(); } catch (e) {}
+    try { yt.mute(); yt.stopVideo(); } catch (e) {}   // stop (not pause) YouTube's copy so it stops using memory
     el.player.classList.add("mp4");
     v.onloadedmetadata = function () { if (gen === S.tuneGen) { try { v.currentTime = t; } catch (e) {} } };
     v.onplaying = function () { if (gen === S.tuneGen) { endCover(); hide(el.signal); refreshBanner(); } };
@@ -743,6 +768,20 @@
     v.src = src;
     var pr = v.play(); if (pr && pr.catch) pr.catch(function () {});
   }
+  // HD Test: the Fire TV app opens YouTube's player as its own full-screen page, where it can stream HD.
+  function hdTest() {
+    closeMenu();
+    var ch = S.channels[S.idx], vid = null, t = 0;
+    if (ch && ch.type !== "mp4") { vid = expectedVideoId(); try { t = relay.src ? el.h5.currentTime : yt.getCurrentTime(); } catch (e) {} }
+    if (!vid) return toast("HD Test needs a YouTube channel");
+    try { el.h5.pause(); yt.pauseVideo(); } catch (e) {}
+    S.hdTest = true;
+    AndroidTV.hdTest(vid, Math.floor(t || 0));
+  }
+  window.hdTestClosed = function () {
+    if (!S.hdTest) return; S.hdTest = false;
+    tuneTo(S.idx, { immediate: true });
+  };
   function setVideoMode(m, quiet) {
     S.videoMode = m; store.set("videoMode", m);
     if (!quiet) { toast("Video Mode: " + VIDEO_MODES[m] + (useSD() ? " (SD)" : " (HD)")); destroyYT(); tuneTo(S.idx, { immediate: true }); }
@@ -753,6 +792,8 @@
     var s = lastStats, lines = [];
     var ch = S.channels[S.idx];
     lines.push("Channel " + (ch ? ch.num + " " + ch.call : "-") + " · player: " + (ch && ch.type === "mp4" ? "mp4" : (ytKind || "none")) + " · app " + (window.AndroidTV && AndroidTV.version ? "v" + AndroidTV.version() : "browser"));
+    var crash = window.AndroidTV && AndroidTV.lastCrash ? AndroidTV.lastCrash() : "";
+    if (crash) lines.push("Last unexpected close: " + crash.split("\n")[0].slice(0, 140));
     if (window.AndroidTV && AndroidTV.device) lines.push("Device: " + AndroidTV.device() + " · " + (navigator.userAgent.match(/Chrome\/[\d.]+/) || ["?"])[0]);
     var pr = el.player.getBoundingClientRect(), hv = el.h5;
     lines.push("SD relay: " + (relay.why || "-") + (relay.err ? " · own player ERROR " + relay.err : "") + " · own player: " + (hv.currentSrc ? (hv.videoWidth + "×" + hv.videoHeight + " t" + Math.round(hv.currentTime) + (hv.paused ? " paused" : " playing") + " net" + hv.networkState + " ready" + hv.readyState) : "empty") + " · shown " + getComputedStyle(hv).display);

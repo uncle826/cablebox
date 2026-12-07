@@ -35,11 +35,32 @@ public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String START_URL = "https://" + HOST + "/index.html";
     private WebView web;
+    private WebView hdView;            // HD Test: YouTube player as its own page
+    private android.widget.FrameLayout root;
     private Updater updater;
+
+    /** Remembers why the app last closed unexpectedly (shown in Menu > Video Info). */
+    void noteCrash(String what) {
+        try {
+            java.io.FileWriter w = new java.io.FileWriter(new java.io.File(getFilesDir(), "lastcrash.txt"));
+            w.write(new java.text.SimpleDateFormat("M/d h:mma", java.util.Locale.US).format(new java.util.Date()) + " " + what);
+            w.close();
+        } catch (Exception ignored) { }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        final Thread.UncaughtExceptionHandler dflt = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+            public void uncaughtException(Thread t, Throwable ex) {
+                java.io.StringWriter sw = new java.io.StringWriter();
+                ex.printStackTrace(new java.io.PrintWriter(sw));
+                String st = sw.toString();
+                noteCrash("app error: " + st.substring(0, Math.min(400, st.length())));
+                if (dflt != null) dflt.uncaughtException(t, ex);
+            }
+        });
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                 | WindowManager.LayoutParams.FLAG_FULLSCREEN);
 
@@ -81,10 +102,21 @@ public class MainActivity extends Activity {
                 // keep the app on its own page; ignore clicks that would navigate away
                 return !HOST.equals(req.getUrl().getHost());
             }
+
+            // Newer Fire OS closes the whole app when the page process dies (often low memory).
+            // Restart the page instead of letting that happen.
+            @Override
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                noteCrash(detail.didCrash() ? "page process crashed" : "page process stopped by Fire OS (low memory)");
+                recreate();
+                return true;
+            }
         });
         web.addJavascriptInterface(new Bridge(), "AndroidTV");
         web.loadUrl(START_URL);
-        setContentView(web);
+        root = new android.widget.FrameLayout(this);
+        root.addView(web);
+        setContentView(root);
 
         // On every launch, quietly check GitHub for a newer version
         updater = new Updater(this);
@@ -124,6 +156,10 @@ public class MainActivity extends Activity {
             case KeyEvent.KEYCODE_GUIDE: name = "guide"; break;
             case KeyEvent.KEYCODE_INFO: name = "info"; break;
         }
+        if (hdView != null && name != null) {   // any of these buttons closes the HD Test
+            if (e.getAction() == KeyEvent.ACTION_UP) closeHdTest();
+            return true;
+        }
         if (name == null) return super.dispatchKeyEvent(e);
         if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
             web.evaluateJavascript("window.tvKey && window.tvKey('" + name + "')", null);
@@ -133,7 +169,38 @@ public class MainActivity extends Activity {
 
     @Override protected void onPause() { super.onPause(); web.onPause(); }
     @Override protected void onResume() { super.onResume(); web.onResume(); }
-    @Override protected void onDestroy() { if (web != null) web.destroy(); super.onDestroy(); }
+    @Override protected void onDestroy() { closeHdTest(); if (web != null) web.destroy(); super.onDestroy(); }
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_CRITICAL) noteCrash("warning: Fire OS reported very low memory (level " + level + ")");
+    }
+
+    void closeHdTest() {
+        if (hdView == null) return;
+        root.removeView(hdView); hdView.destroy(); hdView = null;
+        web.evaluateJavascript("window.hdTestClosed && window.hdTestClosed()", null);
+    }
+
+    /** HD Test: the YouTube player as its own full-screen page (no embedding), in normal HD streaming. */
+    void openHdTest(String videoId, int start) {
+        closeHdTest();
+        hdView = new WebView(this);
+        hdView.setBackgroundColor(0xFF000000);
+        WebSettings s = hdView.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        hdView.setWebChromeClient(new WebChromeClient());
+        hdView.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return YouTubeFix.wants(r) ? YouTubeFix.fetch(r) : null; }
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return true; }
+            @Override public boolean onRenderProcessGone(WebView v, android.webkit.RenderProcessGoneDetail d) { noteCrash("HD Test page process gone"); closeHdTest(); return true; }
+        });
+        Map<String, String> h = new HashMap<>();
+        h.put("Referer", "https://" + HOST + "/");
+        hdView.loadUrl("https://www.youtube.com/embed/" + videoId + "?autoplay=1&controls=0&rel=0&iv_load_policy=3&playsinline=1&start=" + start, h);
+        root.addView(hdView);
+    }
 
     private class Bridge {
         @JavascriptInterface
@@ -151,6 +218,23 @@ public class MainActivity extends Activity {
             runOnUiThread(new Runnable() { public void run() {
                 web.setBackgroundColor("solid".equals(mode) ? 0xFF000000 : 0x00000000);
             } });
+        }
+
+        @JavascriptInterface
+        public void hdTest(final String videoId, final int start) {
+            if (videoId == null || !videoId.matches("[A-Za-z0-9_-]{11}")) return;
+            runOnUiThread(new Runnable() { public void run() { openHdTest(videoId, start); } });
+        }
+
+        @JavascriptInterface
+        public String lastCrash() {
+            try {
+                java.io.File f = new java.io.File(getFilesDir(), "lastcrash.txt");
+                if (!f.exists()) return "";
+                byte[] b = new byte[(int) Math.min(f.length(), 600)];
+                java.io.FileInputStream in = new java.io.FileInputStream(f); in.read(b); in.close();
+                return new String(b, "UTF-8");
+            } catch (Exception e) { return ""; }
         }
 
         @JavascriptInterface
