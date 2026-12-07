@@ -7,8 +7,9 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="theme-sat">
+<!-- the video lives outside the scaled #stage: Fire TV WebViews can show a black picture for video inside CSS transforms -->
+<div id="player"><div id="yt"></div><video id="h5" playsinline></video></div>
 <div id="stage">
-  <div id="player"><div id="yt"></div><video id="h5" playsinline></video></div>
   <canvas id="static" width="320" height="180"></canvas>
   <div id="cover"></div>
 
@@ -39,18 +40,22 @@
   </div>
 
   <div id="guide" class="hidden">
-    <div class="g-top">
-      <div class="g-info">
-        <div class="g-brand"></div>
-        <div class="g-info-title"></div>
-        <div class="g-info-time"></div>
-        <div class="g-info-chan"></div>
-      </div>
-      <div class="g-pip-slot"></div>
+    <div class="g-brandbar"><span class="g-logo"></span><span class="g-word">Guide</span><span class="g-hint">Press OK to watch &nbsp;·&nbsp; Showing: All Channels</span></div>
+    <div class="g-info">
+      <div class="g-brand"></div>
+      <div class="g-info-clock"></div>
+      <div class="g-info-title"></div>
+      <div class="g-info-sub"></div>
+      <div class="g-info-time"></div>
+      <div class="g-info-chan"></div>
+      <div class="g-info-badges"><i>HD</i><i>TV-G</i></div>
     </div>
-    <div class="g-head"></div>
-    <div class="g-rows"></div>
-    <div class="g-foot">▲▼ Browse &nbsp; ◀▶ Time &nbsp; OK Watch &nbsp; BACK Exit Guide</div>
+    <div class="g-pip-slot"></div>
+    <div class="g-grid">
+      <div class="g-head"></div>
+      <div class="g-rows"></div>
+    </div>
+    <div class="g-foot"><span class="g-qt"><b>Quick</b>Tips</span> ▲▼ Browse &nbsp; ◀▶ Time &nbsp; OK Watch &nbsp; BACK Exit Guide</div>
   </div>
 
   <div id="menu" class="overlay hidden"><div class="panel"></div></div>

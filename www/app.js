@@ -22,17 +22,27 @@
       steps: ["Connecting...", "Loading your guide...", "Almost there..."],
       sigTitle: "This channel is temporarily unavailable", sigSub: "We're working to restore it. Please try another channel."
     },
-    hopper: {
-      name: "Satellite DVR", sub: "Dish Hopper-style · 2012–2016", brand: "SAT DVR",
-      boot: "SAT DVR", bootSub: "Your receiver is acquiring satellite information",
+    dish: {
+      name: "DISH", sub: "Hopper-era menus & guide · 2014–2019", brand: "DISH", logo: "img/dish-logo.webp",
+      boot: "DISH", bootSub: "Your receiver is acquiring satellite information",
       steps: ["Acquiring satellite signal...", "Downloading program guide...", "Starting live TV..."],
-      sigTitle: "Acquiring signal", sigSub: "Signal for this channel is unavailable. Press CH+ / CH- to change channels."
+      sigTitle: "Acquiring signal", sigSub: "Signal for this channel is unavailable. Press CH+ / CH- to change channels.",
+      guideSlots: 5, guideRows: 8, tileMenu: true
     }
   };
+  // where the video goes (in 1280x720 stage pixels) when it shrinks to a mini-TV
+  var PIP = {
+    sat: { guide: [866, 26, 384, 216] },
+    cable: { guide: [30, 26, 384, 216] },
+    dish: { guide: [964, 74, 304, 171], menu: [470, 34, 340, 191] }
+  };
+  function logoHtml(st, cls) { return st.logo ? '<img class="' + (cls || "logo-img") + '" src="' + st.logo + '" alt="">' : esc(st.brand); }
 
   // ------------------------------------------------------------------ state
+  var savedStyle = store.get("style", null);
+  if (savedStyle === "hopper") savedStyle = "dish";   // the old "Satellite DVR" style became DISH
   var S = {
-    style: store.get("style", null),
+    style: savedStyle,
     effect: store.get("effect", "digital"),
     channels: normalizeChannels(store.get("channels", null) || window.DEFAULT_CHANNELS || []),
     idx: 0, prevIdx: 0,
@@ -148,11 +158,27 @@
   }
 
   // ------------------------------------------------------------------ scaling
+  var view = { sc: 1, x: 0, y: 0 };
   function fit() {
     var sc = Math.min(window.innerWidth / 1280, window.innerHeight / 720);
-    el.stage.style.transform = "translate(" + (window.innerWidth - 1280 * sc) / 2 + "px," + (window.innerHeight - 720 * sc) / 2 + "px) scale(" + sc + ")";
+    view = { sc: sc, x: (window.innerWidth - 1280 * sc) / 2, y: (window.innerHeight - 720 * sc) / 2 };
+    el.stage.style.transform = "translate(" + view.x + "px," + view.y + "px) scale(" + sc + ")";
+    placePlayer();
   }
-  window.addEventListener("resize", fit); fit();
+  // The video is positioned in real screen pixels (never inside a CSS transform).
+  // where: null = full screen, or "guide" / "menu" for the mini-TV spot of the current style.
+  function setPip(where) { S.pip = where || null; placePlayer(); }
+  function placePlayer() {
+    var r = S.pip && PIP[S.style] && PIP[S.style][S.pip];
+    var box = r || [0, 0, 1280, 720];
+    var p = el.player.style;
+    p.left = Math.round(view.x + box[0] * view.sc) + "px";
+    p.top = Math.round(view.y + box[1] * view.sc) + "px";
+    p.width = Math.round(box[2] * view.sc) + "px";
+    p.height = Math.round(box[3] * view.sc) + "px";
+    el.player.classList.toggle("pip", !!r);
+  }
+  window.addEventListener("resize", fit);
 
   // ------------------------------------------------------------------ player
   var yt = null, ytApiReady = false, ytKind = null, pendingTune = false, coverTimer = null, tuneTimer = null;
@@ -192,7 +218,7 @@
     S.idx = i; S.tuneGen++; S.playing = null; S.liveTitle = null; S.listTitle = null;
     store.set("lastChannel", S.channels[i].num);
     hide(el.signal);
-    if (!el.player.classList.contains("pip")) startCover();
+    if (!S.pip) startCover();
     if (S.mode === "watch") showBanner();
     clearTimeout(tuneTimer);
     // short delay so quick channel surfing doesn't load every channel (just like a real box)
@@ -325,7 +351,7 @@
     endCover();
     var st = STYLES[S.style] || STYLES.sat;
     $(".sig-title").textContent = st.sigTitle; $(".sig-sub").textContent = st.sigSub;
-    if (!el.player.classList.contains("pip")) show(el.signal);
+    if (!S.pip) show(el.signal);
   }
 
   // ------------------------------------------------------------------ banner
@@ -346,7 +372,8 @@
     var pct = Math.max(0, Math.min(100, (t - p.start) / (p.end - p.start) * 100));
     $(".b-prog-fill").style.width = pct + "%";
     $(".b-clock").textContent = fmtTime(t);
-    $(".b-brand").textContent = st.brand;
+    var b = $(".b-brand");
+    if (b.dataset.style !== S.style) { b.innerHTML = logoHtml(st); b.dataset.style = S.style; }
   }
   setInterval(function () { if (!el.banner.classList.contains("hidden")) refreshBanner(); }, 1000);
 
@@ -366,24 +393,33 @@
   // ------------------------------------------------------------------ guide
   var G = { row: 0, top: 0, shift: 0 };
   var GW = 5400, ROWS = 7;
+  var DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  function guideDims() {
+    var st = STYLES[S.style] || STYLES.sat;
+    GW = (st.guideSlots || 3) * 1800; ROWS = st.guideRows || 7;
+  }
   function openGuide() {
     S.mode = "guide"; hide(el.banner); hide(el.signal); endCover();
     G.row = S.idx; G.shift = 0;
-    el.player.classList.add("pip");
+    var st = STYLES[S.style] || STYLES.sat;
+    $(".g-logo").innerHTML = st.logo ? logoHtml(st) : "";
+    setPip("guide");
     show(el.guide); renderGuide();
   }
   function closeGuide() {
-    hide(el.guide); el.player.classList.remove("pip"); S.mode = "watch";
+    hide(el.guide); setPip(null); S.mode = "watch";
     if (!isPlaying()) startCover();
   }
   function renderGuide() {
-    var st = STYLES[S.style] || STYLES.sat, t = now();
+    guideDims();
+    var st = STYLES[S.style] || STYLES.sat, t = now(), slots = GW / 1800;
     var ws = Math.floor(t / 1800) * 1800 + G.shift * 1800, we = ws + GW;
     if (G.row < G.top) G.top = G.row;
     if (G.row >= G.top + ROWS) G.top = G.row - ROWS + 1;
-    var d = new Date(ws * 1000);
-    var head = '<div class="gh-day">' + ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()] + " " + (d.getMonth() + 1) + "/" + d.getDate() + '</div><div class="gh-times">';
-    for (var k = 0; k < 3; k++) head += '<div class="gh-t" style="left:' + (k / 3 * 100) + '%">' + fmtTime(ws + k * 1800) + "</div>";
+    var d = new Date(ws * 1000), today = new Date().toDateString() === d.toDateString();
+    var dayLabel = st.logo && today ? "TODAY" : DAYS[d.getDay()] + " " + (d.getMonth() + 1) + "/" + d.getDate();
+    var head = '<div class="gh-day">' + dayLabel + '</div><div class="gh-times">';
+    for (var k = 0; k < slots; k++) head += '<div class="gh-t" style="left:' + (k / slots * 100) + '%">' + fmtTime(ws + k * 1800) + "</div>";
     $(".g-head").innerHTML = head + "</div>";
 
     var focusT = G.shift > 0 ? ws : t, rows = "", sel = null;
@@ -396,16 +432,20 @@
         cells += '<div class="g-p' + (isSel ? " sel" : "") + (p.start < ws && !p.live ? " cont-l" : "") + '" style="left:' + ((a - ws) / GW * 100) + "%;width:" + ((b - a) / GW * 100) + '%"><span>' + esc(p.title) + "</span></div>";
       });
       if (G.shift === 0) cells += '<div class="g-now" style="left:' + ((t - ws) / GW * 100) + '%"></div>';
-      rows += '<div class="g-row' + (r === G.row ? " focus" : "") + '"><div class="g-ch"><span class="gc-num">' + ch.num + '</span><span class="gc-call">' + esc(ch.call) + "</span></div><div class=\"g-progs\">" + cells + "</div></div>";
+      rows += '<div class="g-row' + (r === G.row ? " focus" : "") + '"><div class="g-ch"><span class="gc-logo">' + esc(ch.call) +
+        '</span><span class="gc-meta"><span class="gc-num">' + ch.num + '</span><span class="gc-call">' + esc(ch.call) + '</span><span class="gc-hd">HD</span></span></div><div class="g-progs">' + cells + "</div></div>";
     }
     $(".g-rows").innerHTML = rows;
     $(".g-brand").textContent = st.brand + "  ·  GUIDE";
+    var nd = new Date();
+    $(".g-info-clock").textContent = DAYS[nd.getDay()] + " " + (nd.getMonth() + 1) + "/" + nd.getDate() + "  |  " + fmtTime(t);
     var fc = S.channels[G.row];
     if (sel) {
       $(".g-info-title").textContent = sel.p.title;
       $(".g-info-time").textContent = sel.p.live ? "Live now" : fmtTime(sel.p.start) + " – " + fmtTime(sel.p.end);
     } else { $(".g-info-title").textContent = fc ? fc.name : ""; $(".g-info-time").textContent = ""; }
-    $(".g-info-chan").textContent = fc ? fc.num + "  " + fc.call + "  ·  " + fc.name : "";
+    $(".g-info-sub").textContent = fc ? fc.name : "";
+    $(".g-info-chan").textContent = fc ? fc.num + "  " + fc.call + (st.logo ? "" : "  ·  " + fc.name) : "";
   }
   setInterval(function () { if (S.mode === "guide") renderGuide(); }, 15000);
 
@@ -424,9 +464,9 @@
   }
 
   // ------------------------------------------------------------------ generic focus list (menus, forms)
-  var F = { items: [], i: 0, root: null, onBack: null };
-  function setFocusList(root, onBack, startAt) {
-    F.root = root; F.onBack = onBack;
+  var F = { items: [], i: 0, root: null, onBack: null, cols: 0 };
+  function setFocusList(root, onBack, startAt, cols) {
+    F.root = root; F.onBack = onBack; F.cols = cols || 0;
     F.items = Array.prototype.slice.call(root.querySelectorAll(".f"));
     F.i = Math.min(startAt || 0, F.items.length - 1); paintFocus();
   }
@@ -435,8 +475,11 @@
     var cur = F.items[F.i]; if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: "nearest" });
   }
   function focusKey(k) {
-    var cur = F.items[F.i];
-    if (k === "up" || k === "left") { F.i = (F.i - 1 + F.items.length) % F.items.length; paintFocus(); }
+    var cur = F.items[F.i], n = F.items.length;
+    if (F.cols && (k === "up" || k === "down")) {   // tile grid: up/down jump a whole row
+      var j = F.i + (k === "down" ? F.cols : -F.cols);
+      if (j >= 0 && j < n) { F.i = j; paintFocus(); }
+    } else if (k === "up" || k === "left") { F.i = (F.i - 1 + F.items.length) % F.items.length; paintFocus(); }
     else if (k === "down" || k === "right") { F.i = (F.i + 1) % F.items.length; paintFocus(); }
     else if (k === "enter" && cur) {
       if (cur.matches("input,textarea")) { cur.focus(); }
@@ -445,43 +488,56 @@
   }
 
   // ------------------------------------------------------------------ menu
-  function openMenu() {
+  function openMenu(startAt) {
     S.mode = "menu"; hide(el.banner);
     var st = STYLES[S.style] || STYLES.sat;
+    // [label, value, action, tile icon, short tile label]
     var items = [
-      ["Guide", "", function () { closeMenu(); openGuide(); }],
-      ["Cable Style", st.name, function () { closeMenu(); openPicker(); }],
+      ["Guide", "", function () { closeMenu(); openGuide(); }, "📺", "Guide"],
+      ["Cable Style", st.name, function () { closeMenu(); openPicker(); }, "🎨", "TV Style"],
       ["Channel Change", S.effect === "static" ? "Analog Static" : "Digital (Black)", function () {
-        S.effect = S.effect === "static" ? "digital" : "static"; store.set("effect", S.effect); openMenu();
-        setFocusList($(".panel", el.menu), closeMenu, 2);
-      }],
-      ["Edit Channels", S.channels.length + " channels", function () { closeMenu(); openChannelList(); }],
-      ["Load Channels From URL", "", function () { closeMenu(); openUrlLoader(); }],
+        S.effect = S.effect === "static" ? "digital" : "static"; store.set("effect", S.effect); openMenu(2);
+      }, "⚙️", "Channel Change"],
+      ["Edit Channels", S.channels.length + " channels", function () { closeMenu(); openChannelList(); }, "✏️", "Edit Channels"],
+      ["Load Channels From URL", "", function () { closeMenu(); openUrlLoader(); }, "🌐", "Load Channels"],
       ["Reset Channels to Default", "", function () {
         S.channels = normalizeChannels(window.DEFAULT_CHANNELS); saveChannels(); closeMenu(); toast("Channels reset"); tuneTo(0, { immediate: true });
-      }],
-      ["Exit CableBox", "", exitApp]
+      }, "↩️", "Reset Channels"],
+      ["Exit CableBox", "", exitApp, "⏻", "Exit"]
     ];
     if (window.AndroidTV && AndroidTV.checkUpdate) {
-      items.splice(items.length - 1, 0, ["Check for Updates", "v" + AndroidTV.version(), function () { closeMenu(); AndroidTV.checkUpdate(); }]);
+      items.splice(items.length - 1, 0, ["Check for Updates", "v" + AndroidTV.version(), function () { closeMenu(); AndroidTV.checkUpdate(); }, "🔄", "Updates"]);
     }
-    var p = $(".panel", el.menu);
-    p.innerHTML = "<h1>Menu</h1>" + items.map(function (it, j) {
-      return '<div class="m-item f" data-j="' + j + '"><span>' + esc(it[0]) + '</span><span class="m-val">' + esc(it[1]) + "</span></div>";
-    }).join("");
-    Array.prototype.forEach.call(p.querySelectorAll(".m-item"), function (node) { node.onclick = function () { items[+node.dataset.j][2](); }; });
-    show(el.menu); setFocusList(p, closeMenu, 0);
+    var p = $(".panel", el.menu), tiles = !!st.tileMenu;
+    el.menu.classList.toggle("dishmenu", tiles);
+    if (tiles) {
+      var ch = S.channels[S.idx], prog = ch ? currentProgram(ch) : null, d = new Date();
+      p.innerHTML = '<div class="dm-top">' + logoHtml(st, "dm-logo") +
+        '<div class="dm-now">' + (ch ? "<b>" + ch.num + " " + esc(ch.call) + "</b><br>" + esc(prog.title) : "") + "</div></div>" +
+        '<div class="dm-bar"><span>MAIN MENU</span><span class="dm-date">' + DAYS[d.getDay()] + " " + ("0" + (d.getMonth() + 1)).slice(-2) + "/" + ("0" + d.getDate()).slice(-2) + "  " + fmtTime(now()).replace(/([ap])$/, " $1m").toUpperCase() + "</span></div>" +
+        '<div class="dm-panel"><div class="dm-tiles">' + items.map(function (it, j) {
+          return '<div class="dm-tile f dm-c' + (j % 8) + '" data-j="' + j + '"><span class="dm-ico">' + it[3] + '</span><span class="dm-lbl">' + esc(it[4]) + "</span>" +
+            (it[1] && j === 2 ? '<span class="dm-val">' + esc(it[1]) + "</span>" : "") + "</div>";
+        }).join("") + '</div><div class="dm-help">◀ ▶ ▲ ▼ to move · OK to select · BACK to return to live TV</div></div>';
+      setPip("menu");
+    } else {
+      p.innerHTML = "<h1>Menu</h1>" + items.map(function (it, j) {
+        return '<div class="m-item f" data-j="' + j + '"><span>' + esc(it[0]) + '</span><span class="m-val">' + esc(it[1]) + "</span></div>";
+      }).join("");
+    }
+    Array.prototype.forEach.call(p.querySelectorAll(".f"), function (node) { node.onclick = function () { items[+node.dataset.j][2](); }; });
+    show(el.menu); setFocusList(p, closeMenu, typeof startAt === "number" ? startAt : 0, tiles ? 4 : 0);
   }
-  function closeMenu() { hide(el.menu); S.mode = "watch"; }
+  function closeMenu() { hide(el.menu); if (S.pip === "menu") setPip(null); S.mode = "watch"; }
 
   // ------------------------------------------------------------------ style picker
   function openPicker(first) {
     S.mode = "picker"; hide(el.banner);
-    var keys = ["sat", "cable", "hopper"];
+    var keys = ["sat", "cable", "dish"];
     var p = $(".panel", el.picker);
     p.innerHTML = "<h1>Choose Your TV Provider Style</h1><h2>You can change this any time from the Menu</h2><div class=\"pk-cards\">" +
       keys.map(function (k) {
-        return '<div class="pk-card f ' + k + '" data-k="' + k + '"><div class="pk-mock"><div class="mk-bar"></div></div><div class="pk-name">' + STYLES[k].name + '</div><div class="pk-sub">' + STYLES[k].sub + "</div></div>";
+        return '<div class="pk-card f ' + k + '" data-k="' + k + '"><div class="pk-mock">' + (STYLES[k].logo ? '<img class="mk-logo" src="' + STYLES[k].logo + '">' : "") + '<div class="mk-bar"></div></div><div class="pk-name">' + STYLES[k].name + '</div><div class="pk-sub">' + STYLES[k].sub + "</div></div>";
       }).join("") + '</div><div class="pk-hint">◀ ▶ to choose · OK to select</div>';
     Array.prototype.forEach.call(p.querySelectorAll(".pk-card"), function (node) {
       node.onclick = function () {
@@ -501,7 +557,7 @@
   function boot() {
     var st = STYLES[S.style] || STYLES.sat;
     S.mode = "boot";
-    el.boot.innerHTML = '<div class="bt-logo">' + esc(st.boot) + '</div><div class="bt-sub">' + esc(st.bootSub) + '</div><div class="bt-bar"><div class="bt-fill"></div></div><div class="bt-step"></div>';
+    el.boot.innerHTML = '<div class="bt-logo">' + (st.logo ? logoHtml(st) : esc(st.boot)) + '</div><div class="bt-sub">' + esc(st.bootSub) + '</div><div class="bt-bar"><div class="bt-fill"></div></div><div class="bt-step"></div>';
     show(el.boot);
     var fill = $(".bt-fill", el.boot), step = $(".bt-step", el.boot), n = 0;
     step.textContent = st.steps[0];
@@ -702,6 +758,7 @@
   };
 
   // ------------------------------------------------------------------ start
+  fit();
   if (S.style && STYLES[S.style]) { setStyle(S.style); boot(); }
   else { setStyle("sat"); openPicker(true); }
 })();

@@ -1,7 +1,7 @@
 // Tiny local web server to try CableBox on a PC: node serve.js  then open http://localhost:8080
 const http = require("http"), fs = require("fs"), path = require("path");
 const root = path.join(__dirname, "www");
-const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json" };
+const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webp": "image/webp", ".png": "image/png" };
 http.createServer((req, res) => {
   let p = decodeURIComponent(req.url.split("?")[0]); if (p === "/") p = "/index.html";
   const f = path.join(root, path.normalize(p));
