@@ -154,6 +154,9 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public int sdk() { return android.os.Build.VERSION.SDK_INT; }
+
+        @JavascriptInterface
         public String device() { return android.os.Build.MODEL + " / Android " + android.os.Build.VERSION.RELEASE; }
 
         /** Look up which video a YouTube channel is streaming live right now; answers via window.onLiveResolved. */

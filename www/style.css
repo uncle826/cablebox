@@ -3,13 +3,12 @@
    positioned in real screen pixels by app.js (Fire TV shows black video inside CSS transforms). */
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { width: 100%; height: 100%; background: transparent; overflow: hidden; cursor: none; }
-body.in-browser, body.vm-solid { background: #000; }
+body.in-browser { background: #000; }
 body { font-family: "Helvetica Neue", Helvetica, Roboto, Arial, sans-serif; color: #fff; }
 #stage { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; transform-origin: 0 0; overflow: hidden; z-index: 5; }
 .hidden { display: none !important; }
 
 #player { position: fixed; left: 0; top: 0; width: 100%; height: 100%; background: transparent; z-index: 1; }
-.vm-solid #player { background: #000; }
 #player.pip { z-index: 20; box-shadow: 0 0 0 2px rgba(255,255,255,.6); }
 #player iframe, #player video, #yt { width: 100%; height: 100%; border: 0; pointer-events: none; display: block; }
 #h5 { position: absolute; left: 0; top: 0; display: none; background: #000; }

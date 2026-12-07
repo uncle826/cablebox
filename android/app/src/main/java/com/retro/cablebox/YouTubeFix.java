@@ -36,6 +36,11 @@ class YouTubeFix {
         "src:(v.currentSrc||'').slice(0,5)}},'*');}catch(e){}},2000);" +
         "})();</script>";
 
+    /** Added when the app asks for SD: with no MediaSource, YouTube falls back to a plain MP4 file,
+     *  which old Fire TV WebViews play through Android's own video player (and actually show). */
+    static final String SD_SCRIPT =
+        "<script>try{window.MediaSource=undefined;window.WebKitMediaSource=undefined;window.ManagedMediaSource=undefined;}catch(e){}</script>";
+
     static boolean wants(WebResourceRequest req) {
         if (!"GET".equalsIgnoreCase(req.getMethod())) return false;
         Uri u = req.getUrl();
@@ -72,7 +77,8 @@ class YouTubeFix {
 
             int head = html.toLowerCase().indexOf("<head");
             int at = head >= 0 ? html.indexOf('>', head) + 1 : 0;
-            html = html.substring(0, at) + SCRIPT + html.substring(at);
+            boolean sd = url.contains("cbsd=1");
+            html = html.substring(0, at) + (sd ? SD_SCRIPT : "") + SCRIPT + html.substring(at);
 
             Map<String, String> out = new HashMap<>();
             for (Map.Entry<String, List<String>> h : c.getHeaderFields().entrySet()) {

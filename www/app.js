@@ -48,9 +48,17 @@
     idx: 0, prevIdx: 0,
     mode: "watch",          // watch | guide | menu | picker | editor | boot
     tuneGen: 0,
-    videoMode: store.get("videoMode", "clear")   // clear | clean | solid  (see Menu > Video Mode)
+    videoMode: store.get("videoMode", "auto")   // auto | sd | hd  (see Menu > Video Mode)
   };
-  var VIDEO_MODES = { clear: "See-through", clean: "See-through + hide overlays", solid: "Solid (old)" };
+  var VIDEO_MODES = { auto: "Auto", sd: "SD (older Fire Sticks)", hd: "HD (newer Fire Sticks)" };
+  if (!VIDEO_MODES[S.videoMode]) S.videoMode = "auto";
+  // Older Fire Sticks (Fire OS 5) decode YouTube's streamed video but never show it, so on those we ask
+  // YouTube for a plain SD video file instead (the Fire TV app adds that to the YouTube player page).
+  function useSD() {
+    if (S.videoMode === "sd") return true;
+    if (S.videoMode === "hd") return false;
+    return !!(window.AndroidTV && AndroidTV.sdk && AndroidTV.sdk() < 25);
+  }
   var durations = store.get("durations", {});
   var titles = store.get("titles", {});
 
@@ -201,6 +209,7 @@
     destroyYT();
     var vars = { autoplay: 1, controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3, modestbranding: 1, rel: 0, playsinline: 1, cc_load_policy: 0, origin: location.origin };
     for (var k in opts.vars || {}) vars[k] = opts.vars[k];
+    if (kind !== "live" && useSD()) vars.cbsd = 1;   // live streams only exist as streamed video
     ytKind = kind;
     yt = new YT.Player("yt", {
       width: "100%", height: "100%", videoId: opts.videoId, playerVars: vars,
@@ -693,18 +702,10 @@
   window.addEventListener("message", function (e) {
     if (e.data && e.data.cbStats) { lastStats = e.data.cbStats; statsAt = Date.now(); if (S.showStats) paintStats(); }
   });
-  function setVideoMode(m) {
+  function setVideoMode(m, quiet) {
     S.videoMode = m; store.set("videoMode", m);
-    document.body.classList.toggle("vm-solid", m === "solid");
-    if (window.AndroidTV && AndroidTV.setVideoMode) AndroidTV.setVideoMode(m);
-    toast("Video Mode: " + VIDEO_MODES[m]);
+    if (!quiet) { toast("Video Mode: " + VIDEO_MODES[m] + (useSD() ? " (SD)" : " (HD)")); destroyYT(); tuneTo(S.idx, { immediate: true }); }
   }
-  // "clean" mode: hide the whole UI layer while just watching, to rule out anything covering the video
-  setInterval(function () {
-    var busy = S.mode !== "watch" || !el.banner.classList.contains("hidden") || !el.num.classList.contains("hidden") ||
-      !el.signal.classList.contains("hidden") || !el.toast.classList.contains("hidden") || S.showStats;
-    el.stage.style.visibility = (S.videoMode === "clean" && !busy) ? "hidden" : "visible";
-  }, 250);
   function vis(n) { return n.classList.contains("hidden") ? "off" : "ON"; }
   function toggleStats() { S.showStats = !S.showStats; el.stats.classList.toggle("hidden", !S.showStats); paintStats(); }
   function paintStats() {
@@ -713,7 +714,7 @@
     lines.push("Channel " + (ch ? ch.num + " " + ch.call : "-") + " · player: " + (ch && ch.type === "mp4" ? "mp4" : (ytKind || "none")) + " · app " + (window.AndroidTV && AndroidTV.version ? "v" + AndroidTV.version() : "browser"));
     if (window.AndroidTV && AndroidTV.device) lines.push("Device: " + AndroidTV.device() + " · " + (navigator.userAgent.match(/Chrome\/[\d.]+/) || ["?"])[0]);
     var pr = el.player.getBoundingClientRect();
-    lines.push("Video Mode: " + VIDEO_MODES[S.videoMode] + " · cover " + (el.cover.style.display === "block" ? "ON" : "off") + " · static " + (el.stat.style.display === "block" ? "ON" : "off") + " · signal " + vis(el.signal) + " · box " + Math.round(pr.width) + "×" + Math.round(pr.height));
+    lines.push("Video Mode: " + VIDEO_MODES[S.videoMode] + (useSD() ? " → SD" : " → HD") + " · cover " + (el.cover.style.display === "block" ? "ON" : "off") + " · static " + (el.stat.style.display === "block" ? "ON" : "off") + " · signal " + vis(el.signal) + " · box " + Math.round(pr.width) + "×" + Math.round(pr.height));
     if (ch && ch.type === "mp4") { var v = el.h5; s = { w: v.videoWidth, h: v.videoHeight, t: Math.round(v.currentTime), ready: v.readyState, paused: v.paused,
       frames: v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality().totalVideoFrames : (v.webkitDecodedFrameCount), dropped: v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality().droppedVideoFrames : null }; statsAt = Date.now(); }
     if (!s || Date.now() - statsAt > 5000) lines.push("No stats from the video yet" + (window.AndroidTV ? "" : " (only available in the Fire TV app)"));
@@ -806,7 +807,7 @@
   // ------------------------------------------------------------------ start
   fit();
   if (!window.AndroidTV) document.body.classList.add("in-browser");
-  setVideoMode(S.videoMode); hide(el.toast);
+  setVideoMode(S.videoMode, true);
   if (S.style && STYLES[S.style]) { setStyle(S.style); boot(); }
   else { setStyle("sat"); openPicker(true); }
 })();
