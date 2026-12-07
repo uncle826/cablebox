@@ -29,11 +29,14 @@ class YouTubeFix {
         "MediaSource.isTypeSupported=function(t){return bad.test(t)?false:o(t);};}}catch(e){}" +
         "try{var c=HTMLMediaElement.prototype.canPlayType;" +
         "HTMLMediaElement.prototype.canPlayType=function(t){return bad.test(t)?'':c.call(this,t);};}catch(e){}" +
-        "setInterval(function(){try{var v=document.querySelector('video');if(!v)return;" +
+        // report stats + the video file address (the app can then play the file in its own page)
+        "function send(){try{var v=document.querySelector('video');if(!v)return;" +
         "var q=v.getVideoPlaybackQuality?v.getVideoPlaybackQuality():{};" +
-        "parent.postMessage({cbStats:{w:v.videoWidth,h:v.videoHeight,t:Math.round(v.currentTime)," +
+        "var mp=document.getElementById('movie_player'),d=mp&&mp.getVideoData?mp.getVideoData():{};" +
+        "parent.postMessage({cbStats:{w:v.videoWidth,h:v.videoHeight,t:v.currentTime," +
         "frames:q.totalVideoFrames,dropped:q.droppedVideoFrames,ready:v.readyState,paused:v.paused," +
-        "src:(v.currentSrc||'').slice(0,5)}},'*');}catch(e){}},2000);" +
+        "src:v.currentSrc||'',vid:d&&d.video_id}},'*');}catch(e){}}" +
+        "setInterval(send,2000);document.addEventListener('playing',send,true);" +
         "})();</script>";
 
     /** Added when the app asks for SD: with no MediaSource, YouTube falls back to a plain MP4 file,

@@ -239,7 +239,7 @@
   function loadChannel() {
     var ch = S.channels[S.idx], gen = S.tuneGen;
     if (!ch) return;
-    stopAll();
+    stopAll(); relay.src = null;
     el.player.classList.toggle("mp4", ch.type === "mp4");
     if (ch.type === "mp4") { destroyYT(); return playMp4(ch, gen); }
     if (!ytApiReady || !window.YT || !YT.Player) { pendingTune = true; return; }
@@ -356,6 +356,7 @@
   function isPlaying() {
     var ch = S.channels[S.idx];
     if (ch && ch.type === "mp4") return !el.h5.paused;
+    if (relay.src) return !el.h5.paused;
     try { return yt && yt.getPlayerState && yt.getPlayerState() === 1; } catch (e) { return false; }
   }
   function showSignal() {
@@ -700,8 +701,43 @@
   // ------------------------------------------------------------------ video info (stats sent from inside the YouTube player by the Fire TV app)
   var lastStats = null, statsAt = 0;
   window.addEventListener("message", function (e) {
-    if (e.data && e.data.cbStats) { lastStats = e.data.cbStats; statsAt = Date.now(); if (S.showStats) paintStats(); }
+    if (e.data && e.data.cbStats) { lastStats = e.data.cbStats; statsAt = Date.now(); maybeRelay(lastStats); if (S.showStats) paintStats(); }
   });
+
+  // ---- SD relay: older Fire Sticks never draw video that plays inside the YouTube player frame,
+  // but they do draw video in our own page (like channel 999). So once YouTube has picked a plain
+  // video file, we play that file in our own <video> and pause YouTube's copy.
+  var relay = { src: null };
+  function expectedVideoId() {
+    var ch = S.channels[S.idx];
+    if (ytKind === "video" && S.playing && S.playing.ch === ch) return ch.videos[S.playing.i].id;
+    try { return yt.getVideoData().video_id; } catch (e) { return null; }
+  }
+  function maybeRelay(s) {
+    if (!useSD() || !yt || (ytKind !== "video" && ytKind !== "list")) return;
+    if (!s.src || /^blob:/.test(s.src) || s.src === relay.src || s.paused) return;
+    if (s.vid && s.vid !== expectedVideoId()) return;   // a late message about the previous video
+    startRelay(s.src, s.t || 0);
+  }
+  function startRelay(src, t) {
+    var gen = S.tuneGen, v = el.h5;
+    relay.src = src;
+    try { yt.mute(); yt.pauseVideo(); } catch (e) {}
+    el.player.classList.add("mp4");
+    v.onloadedmetadata = function () { if (gen === S.tuneGen) { try { v.currentTime = t; } catch (e) {} } };
+    v.onplaying = function () { if (gen === S.tuneGen) { endCover(); hide(el.signal); refreshBanner(); } };
+    v.onended = function () {
+      if (gen !== S.tuneGen) return;
+      if (ytKind === "list") { try { yt.nextVideo(); yt.playVideo(); } catch (e) {} } else playNext();
+    };
+    v.onerror = function () {   // could not play the file ourselves: go back to YouTube's own player
+      if (gen !== S.tuneGen) return;
+      el.player.classList.remove("mp4");
+      try { yt.unMute(); yt.playVideo(); } catch (e) {}
+    };
+    v.src = src;
+    var pr = v.play(); if (pr && pr.catch) pr.catch(function () {});
+  }
   function setVideoMode(m, quiet) {
     S.videoMode = m; store.set("videoMode", m);
     if (!quiet) { toast("Video Mode: " + VIDEO_MODES[m] + (useSD() ? " (SD)" : " (HD)")); destroyYT(); tuneTo(S.idx, { immediate: true }); }
@@ -715,7 +751,7 @@
     if (window.AndroidTV && AndroidTV.device) lines.push("Device: " + AndroidTV.device() + " · " + (navigator.userAgent.match(/Chrome\/[\d.]+/) || ["?"])[0]);
     var pr = el.player.getBoundingClientRect();
     lines.push("Video Mode: " + VIDEO_MODES[S.videoMode] + (useSD() ? " → SD" : " → HD") + " · cover " + (el.cover.style.display === "block" ? "ON" : "off") + " · static " + (el.stat.style.display === "block" ? "ON" : "off") + " · signal " + vis(el.signal) + " · box " + Math.round(pr.width) + "×" + Math.round(pr.height));
-    if (ch && ch.type === "mp4") { var v = el.h5; s = { w: v.videoWidth, h: v.videoHeight, t: Math.round(v.currentTime), ready: v.readyState, paused: v.paused,
+    if (ch && (ch.type === "mp4" || relay.src)) { var v = el.h5; if (relay.src) lines.push("Playing YouTube's SD file in CableBox's own player"); s = { w: v.videoWidth, h: v.videoHeight, t: Math.round(v.currentTime), ready: v.readyState, paused: v.paused,
       frames: v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality().totalVideoFrames : (v.webkitDecodedFrameCount), dropped: v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality().droppedVideoFrames : null }; statsAt = Date.now(); }
     if (!s || Date.now() - statsAt > 5000) lines.push("No stats from the video yet" + (window.AndroidTV ? "" : " (only available in the Fire TV app)"));
     else {
@@ -737,7 +773,7 @@
   }
   function togglePause() {
     var ch = S.channels[S.idx];
-    if (ch && ch.type === "mp4") { if (el.h5.paused) el.h5.play(); else el.h5.pause(); return; }
+    if (ch && (ch.type === "mp4" || relay.src)) { if (el.h5.paused) el.h5.play(); else el.h5.pause(); return; }
     try { if (yt.getPlayerState() === 1) yt.pauseVideo(); else yt.playVideo(); } catch (e) {}
   }
 
