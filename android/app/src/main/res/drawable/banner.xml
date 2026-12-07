@@ -1,23 +1,20 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="320dp" android:height="180dp"
     android:viewportWidth="320" android:viewportHeight="180">
-    <path android:fillColor="#0B2453" android:pathData="M0,0h320v180h-320z" />
-    <path android:fillColor="#1D4F95" android:pathData="M0,0h320v60h-320z" />
-    <!-- antennas -->
-    <path android:strokeColor="#DDDDDD" android:strokeWidth="4" android:pathData="M160,38 L128,8 M160,38 L192,8" />
-    <!-- cabinet -->
-    <path android:fillColor="#5A3B22" android:pathData="M88,38h144a10,10 0 0 1 10,10v104a10,10 0 0 1 -10,10h-144a10,10 0 0 1 -10,-10v-104a10,10 0 0 1 10,-10z" />
-    <!-- screen color bars -->
-    <path android:fillColor="#C0C0C0" android:pathData="M96,50h16v80h-16z" />
-    <path android:fillColor="#C0C000" android:pathData="M112,50h16v80h-16z" />
-    <path android:fillColor="#00C0C0" android:pathData="M128,50h16v80h-16z" />
-    <path android:fillColor="#00C000" android:pathData="M144,50h16v80h-16z" />
-    <path android:fillColor="#C000C0" android:pathData="M160,50h16v80h-16z" />
-    <path android:fillColor="#C00000" android:pathData="M176,50h16v80h-16z" />
-    <path android:fillColor="#0000C0" android:pathData="M192,50h16v80h-16z" />
-    <!-- side panel knobs -->
-    <path android:fillColor="#222222" android:pathData="M212,50h22v100h-22z" />
-    <path android:fillColor="#BBBBBB" android:pathData="M223,66m-7,0a7,7 0 1,0 14,0a7,7 0 1,0 -14,0" />
-    <path android:fillColor="#BBBBBB" android:pathData="M223,92m-7,0a7,7 0 1,0 14,0a7,7 0 1,0 -14,0" />
-    <path android:fillColor="#FFD84D" android:pathData="M96,136h112v14h-112z" />
+    <path android:fillColor="#0B1F4A" android:pathData="M0,0h320v180h-320z" />
+    <path android:fillColor="#E31B33" android:pathData="M0,0h320v14h-320z" />
+    <!-- retro stripes -->
+    <path android:fillColor="#E31B33" android:pathData="M170,70h150v12h-150z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M170,90h150v12h-150z" />
+    <path android:fillColor="#2E6BD6" android:pathData="M170,110h150v12h-150z" />
+    <group android:translateX="10" android:translateY="22" android:scaleX="1.6" android:scaleY="1.6">
+        <path android:strokeColor="#E31B33" android:strokeWidth="3.5" android:strokeLineCap="round" android:pathData="M62,26 A12,12 0 0 1 74,38" />
+        <path android:strokeColor="#E31B33" android:strokeWidth="3.5" android:strokeLineCap="round" android:pathData="M62,17 A21,21 0 0 1 83,38" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="3" android:strokeLineCap="round" android:pathData="M36,72 L30,86" />
+        <path android:fillColor="#FFFFFF" android:pathData="M20,85h30v5h-30z" />
+        <path android:fillColor="#E6EBF5" android:pathData="M22,40 A27,27 0 0 0 60,78 Z" />
+        <path android:fillColor="#B9C3D8" android:pathData="M22,40 L60,78 L56,78 L22,44 Z" />
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="3" android:strokeLineCap="round" android:pathData="M41,59 L60,40" />
+        <path android:fillColor="#E31B33" android:pathData="M60,40m-5,0a5,5 0 1,0 10,0a5,5 0 1,0 -10,0" />
+    </group>
 </vector>

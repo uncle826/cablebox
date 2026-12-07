@@ -17,6 +17,10 @@
  */
 window.DEFAULT_CHANNELS = [
   {
+    num: 99, call: "ANTI", name: "Anti-Piracy Channel", type: "videos", block: "Anti-Piracy Warning",
+    videos: [{ id: "eBALXXGdbEE", title: "Anti-Piracy Warning", dur: 166 }]
+  },
+  {
     num: 101, call: "TOON", name: "Toon Network", type: "videos", block: "Cartoon Shorts",
     videos: [
       { id: "aqz-KE-bpKQ", title: "Big Buck Bunny", dur: 635 },

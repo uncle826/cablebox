@@ -519,7 +519,7 @@
         var ks = Object.keys(VIDEO_MODES); setVideoMode(ks[(ks.indexOf(S.videoMode) + 1) % ks.length]); openMenu(menuIndex("Video Mode"));
       }, "🎬", "Video Mode"],
       ["Video Info", S.showStats ? "On" : "Off", function () { closeMenu(); toggleStats(); }, "ℹ️", "Video Info"],
-      ["Exit CableBox", "", exitApp, "⏻", "Exit"]
+      ["Exit Retro Dish", "", exitApp, "⏻", "Exit"]
     ];
     if (window.AndroidTV && AndroidTV.checkUpdate) {
       items.splice(items.length - 1, 0, ["Check for Updates", "v" + AndroidTV.version(), function () { closeMenu(); AndroidTV.checkUpdate(); }, "🔄", "Updates"]);
@@ -714,10 +714,14 @@
     try { return yt.getVideoData().video_id; } catch (e) { return null; }
   }
   function maybeRelay(s) {
-    if (!useSD() || !yt || (ytKind !== "video" && ytKind !== "list")) return;
-    if (!s.src || /^blob:/.test(s.src) || s.src === relay.src || s.paused) return;
-    if (s.vid && s.vid !== expectedVideoId()) return;   // a late message about the previous video
-    startRelay(s.src, s.t || 0);
+    if (!useSD()) return (relay.why = "SD is off");
+    if (!yt || (ytKind !== "video" && ytKind !== "list")) return (relay.why = "not a video channel (" + ytKind + ")");
+    if (!s.src) return (relay.why = "YouTube has no video file yet");
+    if (/^blob:/.test(s.src)) return (relay.why = "YouTube is still streaming (SD fix not applied)");
+    if (s.src === relay.src) return (relay.why = "relaying");
+    if (s.paused) return (relay.why = "YouTube copy paused before relay");
+    if (s.vid && s.vid !== expectedVideoId()) return (relay.why = "waiting for new video");
+    relay.why = "relay started"; startRelay(s.src, s.t || 0);
   }
   function startRelay(src, t) {
     var gen = S.tuneGen, v = el.h5;
@@ -731,6 +735,7 @@
       if (ytKind === "list") { try { yt.nextVideo(); yt.playVideo(); } catch (e) {} } else playNext();
     };
     v.onerror = function () {   // could not play the file ourselves: go back to YouTube's own player
+      relay.err = (v.error && v.error.code) || "?";
       if (gen !== S.tuneGen) return;
       el.player.classList.remove("mp4");
       try { yt.unMute(); yt.playVideo(); } catch (e) {}
@@ -749,9 +754,11 @@
     var ch = S.channels[S.idx];
     lines.push("Channel " + (ch ? ch.num + " " + ch.call : "-") + " · player: " + (ch && ch.type === "mp4" ? "mp4" : (ytKind || "none")) + " · app " + (window.AndroidTV && AndroidTV.version ? "v" + AndroidTV.version() : "browser"));
     if (window.AndroidTV && AndroidTV.device) lines.push("Device: " + AndroidTV.device() + " · " + (navigator.userAgent.match(/Chrome\/[\d.]+/) || ["?"])[0]);
-    var pr = el.player.getBoundingClientRect();
+    var pr = el.player.getBoundingClientRect(), hv = el.h5;
+    lines.push("SD relay: " + (relay.why || "-") + (relay.err ? " · own player ERROR " + relay.err : "") + " · own player: " + (hv.currentSrc ? (hv.videoWidth + "×" + hv.videoHeight + " t" + Math.round(hv.currentTime) + (hv.paused ? " paused" : " playing") + " net" + hv.networkState + " ready" + hv.readyState) : "empty") + " · shown " + getComputedStyle(hv).display);
+    if (lastStats) lines.push("YouTube copy: " + (lastStats.src ? lastStats.src.slice(0, 22) : "no file") + " · " + lastStats.w + "×" + lastStats.h + (lastStats.paused ? " paused" : " playing") + " t" + Math.round(lastStats.t || 0));
     lines.push("Video Mode: " + VIDEO_MODES[S.videoMode] + (useSD() ? " → SD" : " → HD") + " · cover " + (el.cover.style.display === "block" ? "ON" : "off") + " · static " + (el.stat.style.display === "block" ? "ON" : "off") + " · signal " + vis(el.signal) + " · box " + Math.round(pr.width) + "×" + Math.round(pr.height));
-    if (ch && (ch.type === "mp4" || relay.src)) { var v = el.h5; if (relay.src) lines.push("Playing YouTube's SD file in CableBox's own player"); s = { w: v.videoWidth, h: v.videoHeight, t: Math.round(v.currentTime), ready: v.readyState, paused: v.paused,
+    if (ch && (ch.type === "mp4" || relay.src)) { var v = el.h5; if (relay.src) lines.push("Playing YouTube's SD file in the app's own player"); s = { w: v.videoWidth, h: v.videoHeight, t: Math.round(v.currentTime), ready: v.readyState, paused: v.paused,
       frames: v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality().totalVideoFrames : (v.webkitDecodedFrameCount), dropped: v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality().droppedVideoFrames : null }; statsAt = Date.now(); }
     if (!s || Date.now() - statsAt > 5000) lines.push("No stats from the video yet" + (window.AndroidTV ? "" : " (only available in the Fire TV app)"));
     else {

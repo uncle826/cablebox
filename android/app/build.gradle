@@ -3,12 +3,12 @@ plugins {
 }
 
 def versionProps = new Properties()
-versionProps.load(new FileInputStream(rootProject.file('version.properties')))
+rootProject.file('version.properties').withInputStream { versionProps.load(it) }
 
 // Signing key: must stay the SAME for every release, or Fire TV refuses to update over the old version.
 def keyProps = new Properties()
 def keyPropsFile = rootProject.file('keystore/keystore.properties')
-if (keyPropsFile.exists()) keyProps.load(new FileInputStream(keyPropsFile))
+if (keyPropsFile.exists()) keyPropsFile.withInputStream { keyProps.load(it) }
 
 android {
     namespace 'com.retro.cablebox'

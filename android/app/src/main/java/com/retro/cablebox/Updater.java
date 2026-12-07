@@ -48,7 +48,7 @@ class Updater {
                         public void run() {
                             busy = false;
                             if (code > BuildConfig.VERSION_CODE) offer(j);
-                            else if (manual) toast("CableBox is up to date (v" + BuildConfig.VERSION_NAME + ")");
+                            else if (manual) toast("Retro Dish is up to date (v" + BuildConfig.VERSION_NAME + ")");
                         }
                     });
                 } catch (Exception e) {
@@ -64,7 +64,7 @@ class Updater {
         String notes = j.optString("notes", "");
         new AlertDialog.Builder(act, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
                 .setTitle("Update available")
-                .setMessage("CableBox " + name + " is ready (you have " + BuildConfig.VERSION_NAME + ")."
+                .setMessage("Retro Dish " + name + " is ready (you have " + BuildConfig.VERSION_NAME + ")."
                         + (notes.isEmpty() ? "" : "\n\n" + notes))
                 .setPositiveButton("Update", (d, w) -> download(j.optString("apk", BuildConfig.UPDATE_URL + "CableBox.apk")))
                 .setNegativeButton("Later", null)
@@ -123,9 +123,9 @@ class Updater {
     private void askInstallPermission() {
         new AlertDialog.Builder(act, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
                 .setTitle("One-time setup")
-                .setMessage("To update itself, CableBox needs permission to install apps.\n\n"
-                        + "Turn on CableBox on the next screen, press Back, then choose Update again.\n\n"
-                        + "If no screen opens: Settings > My Fire TV > Developer Options > Install Unknown Apps > CableBox > On.")
+                .setMessage("To update itself, Retro Dish needs permission to install apps.\n\n"
+                        + "Turn on Retro Dish on the next screen, press Back, then choose Update again.\n\n"
+                        + "If no screen opens: Settings > My Fire TV > Developer Options > Install Unknown Apps > Retro Dish > On.")
                 .setPositiveButton("Open Settings", (d, w) -> {
                     try {
                         act.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
