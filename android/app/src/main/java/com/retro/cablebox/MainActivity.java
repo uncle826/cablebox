@@ -59,6 +59,7 @@ public class MainActivity extends Activity {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
+                if (YouTubeFix.wants(req)) return YouTubeFix.fetch(req);
                 if (!HOST.equals(u.getHost())) return null;
                 String path = u.getPath();
                 if (path == null || path.equals("/") || path.isEmpty()) path = "/index.html";

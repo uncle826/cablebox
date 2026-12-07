@@ -256,12 +256,12 @@ textarea.f-input { height: 150px; font-size: 16px; font-family: Consolas, monosp
 .dm-bar { position: absolute; left: 0; top: 250px; width: 1280px; height: 44px; background: linear-gradient(#2b2b2b, #050505); border-top: 1px solid #555;
   display: flex; align-items: center; padding: 0 50px; font-size: 18px; font-weight: bold; letter-spacing: 1px; }
 .dm-bar .dm-date { margin-left: auto; font-weight: normal; }
-.dm-panel { position: absolute; left: 0; top: 294px; width: 1280px; height: 426px; background: linear-gradient(#2560a8, #123a75 60%, #0b2650); padding: 40px 0 0 100px; }
-.dm-tiles { display: flex; flex-wrap: wrap; width: 1080px; gap: 34px 48px; }
-.dm-tile { width: 222px; height: 150px; border-radius: 14px; position: relative; overflow: hidden; display: flex; flex-direction: column;
-  align-items: center; justify-content: center; gap: 8px; box-shadow: 0 6px 14px rgba(0,0,0,.5); transition: transform .12s; border: 2px solid rgba(255,255,255,.25); }
+.dm-panel { position: absolute; left: 0; top: 294px; width: 1280px; height: 426px; background: linear-gradient(#2560a8, #123a75 60%, #0b2650); padding: 18px 0 0 100px; }
+.dm-tiles { display: flex; flex-wrap: wrap; width: 1080px; gap: 20px 48px; }
+.dm-tile { width: 222px; height: 108px; border-radius: 14px; position: relative; overflow: hidden; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 4px; box-shadow: 0 6px 14px rgba(0,0,0,.5); transition: transform .12s; border: 2px solid rgba(255,255,255,.25); }
 .dm-tile::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 48%; background: linear-gradient(rgba(255,255,255,.45), rgba(255,255,255,.08)); }
-.dm-tile .dm-ico { font-size: 54px; line-height: 1; }
+.dm-tile .dm-ico { font-size: 38px; line-height: 1; }
 .dm-tile .dm-lbl { font-size: 20px; font-weight: bold; text-shadow: 0 1px 2px #000; text-align: center; }
 .dm-tile .dm-val { font-size: 14px; opacity: .9; text-shadow: 0 1px 2px #000; }
 .dm-tile.focus { transform: scale(1.12); border-color: #fff; box-shadow: 0 0 26px rgba(255,255,255,.65); z-index: 2; }
@@ -273,4 +273,6 @@ textarea.f-input { height: 150px; font-size: 16px; font-family: Consolas, monosp
 .dm-c5 { background: linear-gradient(#6fb3ff, #1f5fd0); }
 .dm-c6 { background: linear-gradient(#5fd35a, #23842b); }
 .dm-c7 { background: linear-gradient(#555, #111); }
-.dm-help { position: absolute; left: 100px; bottom: 20px; font-size: 15px; color: #cfe0ff; }
+.dm-help { position: absolute; left: 100px; bottom: 8px; font-size: 15px; color: #cfe0ff; }
+
+#stats { position: absolute; left: 20px; top: 20px; z-index: 11; font: 16px/1.5 Consolas, monospace; background: rgba(0,0,0,.8); border: 1px solid #666; padding: 8px 14px; border-radius: 4px; max-width: 900px; }

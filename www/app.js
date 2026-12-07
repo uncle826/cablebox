@@ -56,7 +56,7 @@
   var el = {
     stage: $("#stage"), player: $("#player"), h5: $("#h5"), stat: $("#static"), cover: $("#cover"),
     signal: $("#signal"), num: $("#numentry"), banner: $("#banner"), guide: $("#guide"),
-    menu: $("#menu"), picker: $("#picker"), editor: $("#editor"), boot: $("#boot"), toast: $("#toast")
+    menu: $("#menu"), picker: $("#picker"), editor: $("#editor"), boot: $("#boot"), toast: $("#toast"), stats: $("#stats")
   };
 
   // ------------------------------------------------------------------ helpers
@@ -503,6 +503,7 @@
       ["Reset Channels to Default", "", function () {
         S.channels = normalizeChannels(window.DEFAULT_CHANNELS); saveChannels(); closeMenu(); toast("Channels reset"); tuneTo(0, { immediate: true });
       }, "↩️", "Reset Channels"],
+      ["Video Info", S.showStats ? "On" : "Off", function () { closeMenu(); toggleStats(); }, "ℹ️", "Video Info"],
       ["Exit CableBox", "", exitApp, "⏻", "Exit"]
     ];
     if (window.AndroidTV && AndroidTV.checkUpdate) {
@@ -678,6 +679,25 @@
     $("#cu-cancel").onclick = closeEditor;
     show(el.editor); setFocusList(p, closeEditor, 0);
   }
+
+  // ------------------------------------------------------------------ video info (stats sent from inside the YouTube player by the Fire TV app)
+  var lastStats = null, statsAt = 0;
+  window.addEventListener("message", function (e) {
+    if (e.data && e.data.cbStats) { lastStats = e.data.cbStats; statsAt = Date.now(); if (S.showStats) paintStats(); }
+  });
+  function toggleStats() { S.showStats = !S.showStats; el.stats.classList.toggle("hidden", !S.showStats); paintStats(); }
+  function paintStats() {
+    var s = lastStats, lines = [];
+    var ch = S.channels[S.idx];
+    lines.push("Channel " + (ch ? ch.num + " " + ch.call : "-") + " · player: " + (ytKind || "none") + " · app " + (window.AndroidTV && AndroidTV.version ? "v" + AndroidTV.version() : "browser"));
+    if (!s || Date.now() - statsAt > 5000) lines.push("No stats from the video yet" + (window.AndroidTV ? "" : " (only available in the Fire TV app)"));
+    else {
+      lines.push("Picture: " + (s.w ? s.w + "×" + s.h : "NONE (0×0)") + " · frames decoded: " + (s.frames == null ? "?" : s.frames) + " · dropped: " + (s.dropped == null ? "?" : s.dropped));
+      lines.push("Time " + s.t + "s · ready " + s.ready + (s.paused ? " · paused" : "") + (s.w && s.frames > 0 ? "  ✔ video is decoding" : "  ✖ video is NOT decoding"));
+    }
+    el.stats.innerHTML = lines.map(esc).join("<br>");
+  }
+  setInterval(function () { if (S.showStats) paintStats(); }, 2000);
 
   // ------------------------------------------------------------------ misc UI
   function show(n) { n.classList.remove("hidden"); }
