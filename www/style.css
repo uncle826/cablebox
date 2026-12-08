@@ -324,3 +324,48 @@ textarea.f-input { height: 150px; font-size: 16px; font-family: Consolas, monosp
   font-size: 28px; font-weight: bold; color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,.7); filter: drop-shadow(0 1px 3px rgba(0,0,0,.6)); pointer-events: none; }
 #bug .logo-img { height: 44px; }
 #bug.hidden { display: none; }
+
+/* ---------- DISH Hopper-style Home & Settings ---------- */
+#menu.hopper { background: #1d1d1f; display: block; }
+#menu.hopper .panel { position: absolute; inset: 0; max-width: none; max-height: none; padding: 0; background: none; border: 0; box-shadow: none; border-radius: 0; overflow: hidden; }
+.hm-main { position: absolute; left: 0; top: 0; width: 880px; height: 720px; background: #1d1d1f; overflow: hidden; }
+.hm-head { position: absolute; left: 0; top: 0; width: 880px; height: 90px; border-bottom: 2px solid #8d8d8f; }
+.hm-brand { position: absolute; left: 40px; top: 26px; height: 44px; }
+.hm-tabs { position: absolute; right: 28px; bottom: 0; display: flex; gap: 6px; }
+.hm-tab { font-size: 19px; padding: 7px 16px 6px; color: #1b1b1b; background: linear-gradient(#9a9a9c, #7b7b7d); border-radius: 5px 5px 0 0; }
+.hm-tab.on { background: linear-gradient(#f1f1f1, #cfcfd1); padding-top: 10px; }
+.hm-tab.focus { box-shadow: inset 0 0 0 3px var(--red); }
+.hm-body { position: absolute; left: 0; top: 92px; width: 880px; height: 628px; overflow: hidden; }
+.hm-rows { padding: 14px 0 0 40px; transition: transform .15s; }
+.hm-row { margin-bottom: 16px; }
+.hm-rt { font-size: 16px; letter-spacing: .5px; text-transform: uppercase; color: #e4e4e4; margin: 0 0 8px; }
+.hm-view { width: 820px; overflow: hidden; }
+.hm-track { display: flex; gap: 10px; transition: transform .15s; padding: 4px 0; }
+.hm-tile { flex: none; width: 124px; padding: 3px; border: 3px solid transparent; }
+.hm-tile.more { width: 66px; }
+.hm-tile.focus { border-color: var(--red); background: #121212; }
+.hm-pic { width: 112px; height: 63px; background: #2c2c2e; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.hm-pic img { width: 100%; height: 100%; object-fit: cover; }
+.hm-pic img.hm-logo { object-fit: contain; padding: 6px; }
+.hm-ico { background: #2c2c2e; }
+.hm-ico svg { width: 46px; height: 46px; }
+.hm-call { font-size: 20px; font-weight: bold; color: #ddd; }
+.hm-more { width: 54px; height: 63px; background: #2c2c2e; color: #ddd; font-size: 13px; text-align: center; line-height: 1.25; padding-top: 6px; }
+.hm-more span { font-size: 16px; }
+.hm-lbl { font-size: 14px; color: #d6d6d6; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 4px; }
+.hm-tile.focus .hm-lbl { color: #fff; }
+.hm-side { position: absolute; left: 880px; top: 0; width: 400px; height: 720px; background: #141415; border-left: 2px solid #3a3a3c; padding: 0 24px; }
+.hm-pipbox { position: absolute; left: 22px; top: 20px; width: 356px; height: 202px; border: 2px solid #9a9a9c; background: #000; }
+.hm-date { position: absolute; right: 24px; top: 232px; font-size: 17px; color: #e6e6e6; }
+.hm-title { position: absolute; left: 24px; right: 20px; top: 270px; font-size: 27px; color: #fff; }
+.hm-meta { position: absolute; left: 24px; right: 20px; top: 312px; font-size: 18px; color: #e0e0e0; }
+.hm-desc { position: absolute; left: 24px; right: 22px; top: 350px; font-size: 18px; line-height: 1.35; color: #cfcfcf; }
+.hm-badges { position: absolute; left: 24px; bottom: 22px; display: flex; gap: 8px; }
+.hm-badges span { font-size: 12px; font-weight: bold; color: #ddd; border: 1px solid #888; padding: 1px 5px; border-radius: 2px; }
+.sg-word { position: absolute; left: 160px; top: 42px; font-size: 22px; color: #eee; }
+.sg-grid { position: absolute; left: 30px; top: 112px; width: 830px; display: flex; flex-wrap: wrap; gap: 18px 14px; }
+.sg-tile { width: 124px; height: 150px; display: flex; flex-direction: column; align-items: center; padding-top: 6px; border: 3px solid transparent; }
+.sg-tile.focus { border-color: var(--red); }
+.sg-ico { width: 84px; height: 84px; background: #3a3a3c; border-radius: 3px; display: flex; align-items: center; justify-content: center; box-shadow: inset 0 1px 0 rgba(255,255,255,.12); }
+.sg-ico svg { width: 56px; height: 56px; }
+.sg-lbl { margin-top: 8px; font-size: 16px; color: #e8e8e8; text-align: center; line-height: 1.2; }

@@ -34,7 +34,7 @@
   var PIP = {
     sat: { guide: [866, 26, 384, 216] },
     cable: { guide: [30, 26, 384, 216] },
-    dish: { guide: [964, 74, 304, 171], menu: [470, 34, 340, 191] }
+    dish: { guide: [964, 74, 304, 171], menu: [904, 22, 352, 198] }
   };
   function logoHtml(st, cls) { return st.logo ? '<img class="' + (cls || "logo-img") + '" src="' + st.logo + '" alt="">' : esc(st.brand); }
 
@@ -50,6 +50,7 @@
     idx: 0, prevIdx: 0,
     mode: "watch",          // watch | guide | menu | picker | editor | boot
     tuneGen: 0,
+    fitPct: store.get("fitPct", 95),     // Menu > Screen Size: shrink the picture to fit TVs that cut off the edges
     videoMode: store.get("videoMode", "auto")   // auto | sd | hd  (see Menu > Video Mode)
   };
   // the old "fuzzy static" choice now shows the Signal Loss screen instead (asked for in v1.7)
@@ -238,7 +239,7 @@
   // ------------------------------------------------------------------ scaling
   var view = { sc: 1, x: 0, y: 0 };
   function fit() {
-    var sc = Math.min(window.innerWidth / 1280, window.innerHeight / 720);
+    var sc = Math.min(window.innerWidth / 1280, window.innerHeight / 720) * (S.fitPct || 100) / 100;
     view = { sc: sc, x: (window.innerWidth - 1280 * sc) / 2, y: (window.innerHeight - 720 * sc) / 2 };
     el.stage.style.transform = "translate(" + view.x + "px," + view.y + "px) scale(" + sc + ")";
     placePlayer();
@@ -248,16 +249,49 @@
   function setPip(where) { S.pip = where || null; placePlayer(); }
   function placePlayer() {
     var r = S.pip && PIP[S.style] && PIP[S.style][S.pip];
-    var box = r || [0, 0, 1280, 720];
     var p = el.player.style;
-    p.left = Math.round(view.x + box[0] * view.sc) + "px";
-    p.top = Math.round(view.y + box[1] * view.sc) + "px";
-    p.width = Math.round(box[2] * view.sc) + "px";
-    p.height = Math.round(box[3] * view.sc) + "px";
+    if (r) {
+      p.left = Math.round(view.x + r[0] * view.sc) + "px";
+      p.top = Math.round(view.y + r[1] * view.sc) + "px";
+      p.width = Math.round(r[2] * view.sc) + "px";
+      p.height = Math.round(r[3] * view.sc) + "px";
+    } else { p.left = "0px"; p.top = "0px"; p.width = window.innerWidth + "px"; p.height = window.innerHeight + "px"; }
     el.player.classList.toggle("pip", !!r);
-    // Android's own player (free channels): behind the page full screen, or in front of it as the mini-TV
-    if (nat.on || host.on) AndroidTV.nrect(parseInt(p.left, 10), parseInt(p.top, 10), r ? parseInt(p.width, 10) : 0, parseInt(p.height, 10), !!r);
+    lastLayers = ""; syncLayers();
   }
+
+  // ---- layers on the Fire TV: the video (free channels, HD YouTube) is drawn by Android IN FRONT of this page,
+  // because some Fire Sticks draw this page solid black over anything behind it. When watching full screen,
+  // only the part of the page with something on it (banner, number, messages) is shown on top of the video.
+  var lastLayers = "", lastBug = "";
+  function shownRect(n) {
+    if (!n || n.classList.contains("hidden")) return null;
+    var cs = getComputedStyle(n); if (cs.display === "none" || cs.visibility === "hidden") return null;
+    var r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? r : null;
+  }
+  function syncLayers() {
+    if (!(window.AndroidTV && AndroidTV.layers)) return;
+    var vid = nat.on || host.on, p = el.player.style;
+    var pip = !!(S.pip && PIP[S.style] && PIP[S.style][S.pip]);
+    var vx = parseInt(p.left, 10) || 0, vy = parseInt(p.top, 10) || 0, vw = pip ? parseInt(p.width, 10) : 0, vh = parseInt(p.height, 10) || 0;
+    var c = [-1, 0, 0, 0], full = vid && !pip && S.mode === "watch";
+    if (full) {
+      var u = null;
+      [el.banner, el.num, el.signal, el.toast, el.stats, el.cover, el.stat].forEach(function (n) {
+        var r = shownRect(n); if (!r) return;
+        u = u ? { l: Math.min(u.l, r.left), t: Math.min(u.t, r.top), r: Math.max(u.r, r.right), b: Math.max(u.b, r.bottom) } : { l: r.left, t: r.top, r: r.right, b: r.bottom };
+      });
+      c = u ? [Math.floor(u.l), Math.floor(u.t), Math.ceil(u.r - u.l), Math.ceil(u.b - u.t)] : [0, 0, 0, 0];
+    }
+    var key = [vx, vy, vw, vh, pip].concat(c).join(",");
+    if (key !== lastLayers) { lastLayers = key; AndroidTV.layers(vx, vy, vw, vh, pip, c[0], c[1], c[2], c[3]); }
+    // the corner logo is drawn by Android too while full-screen video is in front
+    var st = STYLES[S.style] || STYLES.sat, nb = full && !!st.logo && bugWanted();
+    var bk = nb ? [Math.round(view.x + 1060 * view.sc), Math.round(view.y + 32 * view.sc), Math.round(172 * view.sc), Math.round(48 * view.sc), st.logo].join(",") : "off";
+    if (AndroidTV.bug && bk !== lastBug) { lastBug = bk; var q = bk.split(","); AndroidTV.bug(nb, nb ? st.logo : "", +q[0] || 0, +q[1] || 0, +q[2] || 0, +q[3] || 0); }
+  }
+  function bugWanted() { return S.mode === "watch" && !S.pip && el.signal.classList.contains("hidden") && el.cover.style.display !== "block"; }
+  setInterval(syncLayers, 150);
   var nat = { on: false, playing: false, last: null };
   window.onNative = function (s) {
     nat.last = s;
@@ -512,7 +546,7 @@
   setInterval(function () {
     var st = STYLES[S.style] || STYLES.sat;
     if (bug.dataset.style !== S.style) { bug.innerHTML = logoHtml(st); bug.dataset.style = S.style; }
-    var on = S.mode === "watch" && !S.pip && el.signal.classList.contains("hidden");
+    var on = bugWanted() && !(window.AndroidTV && AndroidTV.bug && (nat.on || host.on));
     bug.classList.toggle("hidden", !on);
   }, 300);
 
@@ -650,62 +684,235 @@
   }
 
   // ------------------------------------------------------------------ menu
-  function openMenu(startAt) {
-    S.mode = "menu"; hide(el.banner);
+  // Settings, used by both the DISH Home/Settings screens and the simple list menu of the other styles.
+  var FITS = [100, 95, 90, 85];
+  function menuItems() {
     var st = STYLES[S.style] || STYLES.sat;
-    // [label, value, action, tile icon, short tile label]
-    var items = [
-      ["Guide", "", function () { closeMenu(); openGuide(); }, "📺", "Guide"],
-      ["Cable Style", st.name, function () { closeMenu(); openPicker(); }, "🎨", "TV Style"],
-      ["Channel Change", EFFECTS[S.effect], function () {
-        var ks = Object.keys(EFFECTS); S.effect = ks[(ks.indexOf(S.effect) + 1) % ks.length]; store.set("effect", S.effect); openMenu(2);
-      }, "⚙️", "Channel Change"],
-      ["Free Channels", FREE_SEL[S.freeSel], function () {
+    var it = [
+      { label: "Guide", short: "Guide", icon: "guide", desc: "See what's on now and later on every channel.", act: function () { closeMenu(); openGuide(); } },
+      { label: "Cable Style", short: "Appearance", icon: "style", value: st.name, desc: "Choose the look of your receiver: DISH, satellite or cable.", act: function () { closeMenu(); openPicker(); } },
+      { label: "Channel Change", short: "Channel Change", icon: "change", value: EFFECTS[S.effect], desc: "What you see while a channel is tuning.", act: function () {
+        var ks = Object.keys(EFFECTS); S.effect = ks[(ks.indexOf(S.effect) + 1) % ks.length]; store.set("effect", S.effect); reopen("Channel Change"); } },
+      { label: "Free Channels", short: "Free TV", icon: "free", value: FREE_SEL[S.freeSel], desc: "Free live channels from Pluto TV (1000 and up) and Samsung TV Plus (2000 and up).", act: function () {
         var ks = Object.keys(FREE_SEL); S.freeSel = ks[(ks.indexOf(S.freeSel) + 1) % ks.length]; store.set("freeSel", S.freeSel);
-        buildFree(); var gone = rebuildChannels(); openMenu(menuIndex("Free Channels"));
+        buildFree(); var gone = rebuildChannels(); reopen("Free Channels");
         if (gone) tuneTo(S.idx, { immediate: true });
-        if (S.freeSel !== "off" && !free.length) { toast("Downloading free channels..."); AndroidTV.loadFree(true); }
-      }, "📡", "Free TV"],
-      ["Edit Channels", S.user.length + " channels", function () { closeMenu(); openChannelList(); }, "✏️", "Edit Channels"],
-      ["Load Channels From URL", "", function () { closeMenu(); openUrlLoader(); }, "🌐", "Load Channels"],
-      ["Reset Channels to Default", "", function () {
-        S.user = normalizeChannels(window.DEFAULT_CHANNELS); saveChannels(); closeMenu(); toast("Channels reset"); tuneTo(0, { immediate: true });
-      }, "↩️", "Reset Channels"],
-      ["Video Mode", VIDEO_MODES[S.videoMode], function () {
-        var ks = Object.keys(VIDEO_MODES); setVideoMode(ks[(ks.indexOf(S.videoMode) + 1) % ks.length]); openMenu(menuIndex("Video Mode"));
-      }, "🎬", "Video Mode"],
-      ["Video Info", S.showStats ? "On" : "Off", function () { closeMenu(); toggleStats(); }, "ℹ️", "Video Info"],
-      ["Exit Retro Dish", "", exitApp, "⏻", "Exit"]
+        if (S.freeSel !== "off" && !free.length) { toast("Downloading free channels..."); AndroidTV.loadFree(true); } } },
+      { label: "Video Mode", short: "Video Mode", icon: "video", value: VIDEO_MODES[S.videoMode], desc: "How YouTube channels play. Auto (HD) is best; SD is a backup if a channel has problems.", act: function () {
+        var ks = Object.keys(VIDEO_MODES); setVideoMode(ks[(ks.indexOf(S.videoMode) + 1) % ks.length]); reopen("Video Mode"); } },
+      { label: "Screen Size", short: "Screen Size", icon: "fit", value: S.fitPct + "%", desc: "Make the menus and guide smaller if their edges are cut off on your TV.", act: function () {
+        S.fitPct = FITS[(FITS.indexOf(S.fitPct) + 1) % FITS.length]; store.set("fitPct", S.fitPct); fit(); reopen("Screen Size"); } },
+      { label: "Edit Channels", short: "Edit Channels", icon: "edit", value: S.user.length + " channels", desc: "Add, change or remove your own YouTube and video channels.", act: function () { closeMenu(); openChannelList(); } },
+      { label: "Load Channels From URL", short: "Load Channels", icon: "load", desc: "Load a list of channels from a link (a channels JSON file).", act: function () { closeMenu(); openUrlLoader(); } },
+      { label: "Reset Channels to Default", short: "Reset Channels", icon: "reset", desc: "Put back the channels that came with Retro Dish.", act: function () {
+        S.user = normalizeChannels(window.DEFAULT_CHANNELS); saveChannels(); closeMenu(); toast("Channels reset"); tuneTo(0, { immediate: true }); } },
+      { label: "Video Info", short: "Video Info", icon: "info", value: S.showStats ? "On" : "Off", desc: "Show technical details about the picture. Useful if a channel won't play.", act: function () { closeMenu(); toggleStats(); } }
     ];
-    if (!(window.AndroidTV && AndroidTV.hdTest)) items = items.filter(function (it) { return it[0] !== "HD Test"; });
-    if (!hasFree()) items = items.filter(function (it) { return it[0] !== "Free Channels"; });
-    if (window.AndroidTV && AndroidTV.checkUpdate) {
-      items.splice(items.length - 1, 0, ["Check for Updates", "v" + AndroidTV.version(), function () { closeMenu(); AndroidTV.checkUpdate(); }, "🔄", "Updates"]);
-    }
-    lastMenu = items.map(function (it) { return it[0]; });
-    var p = $(".panel", el.menu), tiles = !!st.tileMenu;
-    el.menu.classList.toggle("dishmenu", tiles);
-    if (tiles) {
-      var ch = S.channels[S.idx], prog = ch ? currentProgram(ch) : null, d = new Date();
-      p.innerHTML = '<div class="dm-top">' + logoHtml(st, "dm-logo") +
-        '<div class="dm-now">' + (ch ? "<b>" + ch.num + " " + esc(ch.call) + "</b><br>" + esc(prog.title) : "") + "</div></div>" +
-        '<div class="dm-bar"><span>MAIN MENU</span><span class="dm-date">' + DAYS[d.getDay()] + " " + ("0" + (d.getMonth() + 1)).slice(-2) + "/" + ("0" + d.getDate()).slice(-2) + "  " + fmtTime(now()).replace(/([ap])$/, " $1m").toUpperCase() + "</span></div>" +
-        '<div class="dm-panel"><div class="dm-tiles">' + items.map(function (it, j) {
-          return '<div class="dm-tile f dm-c' + (j % 8) + '" data-j="' + j + '"><span class="dm-ico">' + it[3] + '</span><span class="dm-lbl">' + esc(it[4]) + "</span>" +
-            (it[1] && (j === 2 || it[0] === "Video Mode" || it[0] === "Free Channels") ? '<span class="dm-val">' + esc(it[1]) + "</span>" : "") + "</div>";
-        }).join("") + '</div><div class="dm-help">◀ ▶ ▲ ▼ to move · OK to select · BACK to return to live TV</div></div>';
-      setPip("menu");
-    } else {
-      p.innerHTML = "<h1>Menu</h1>" + items.map(function (it, j) {
-        return '<div class="m-item f" data-j="' + j + '"><span>' + esc(it[0]) + '</span><span class="m-val">' + esc(it[1]) + "</span></div>";
-      }).join("");
-    }
-    Array.prototype.forEach.call(p.querySelectorAll(".f"), function (node) { node.onclick = function () { items[+node.dataset.j][2](); }; });
-    show(el.menu); setFocusList(p, closeMenu, typeof startAt === "number" ? startAt : 0, tiles ? 4 : 0);
+    if (window.AndroidTV && AndroidTV.checkUpdate) it.push({ label: "Check for Updates", short: "Software Update", icon: "update", value: "v" + AndroidTV.version(), desc: "Check for a newer version of Retro Dish.", act: function () { closeMenu(); AndroidTV.checkUpdate(); } });
+    it.push({ label: "Exit Retro Dish", short: "Power", icon: "power", desc: "Close Retro Dish.", act: exitApp });
+    if (!hasFree()) it = it.filter(function (x) { return x.icon !== "free"; });
+    return it;
+  }
+  function reopen(label) {
+    if (S.mode === "home") return openSettings(label);
+    openMenu(menuIndex(label));
+  }
+  function openMenu(startAt) {
+    var st = STYLES[S.style] || STYLES.sat;
+    if (st.tileMenu) return openHome("Home");
+    S.mode = "menu"; hide(el.banner);
+    var items = menuItems();
+    lastMenu = items.map(function (it) { return it.label; });
+    var p = $(".panel", el.menu);
+    el.menu.classList.remove("dishmenu", "hopper");
+    p.innerHTML = "<h1>Menu</h1>" + items.map(function (it, j) {
+      return '<div class="m-item f" data-j="' + j + '"><span>' + esc(it.label) + '</span><span class="m-val">' + esc(it.value || "") + "</span></div>";
+    }).join("");
+    Array.prototype.forEach.call(p.querySelectorAll(".f"), function (node) { node.onclick = function () { items[+node.dataset.j].act(); }; });
+    show(el.menu); setFocusList(p, closeMenu, typeof startAt === "number" ? startAt : 0, 0);
   }
   var lastMenu = [];
   function menuIndex(label) { for (var i = 0; i < lastMenu.length; i++) if (lastMenu[i] === label) return i; return 0; }
   function closeMenu() { hide(el.menu); if (S.pip === "menu") setPip(null); S.mode = "watch"; }
+
+  // ---- icons (drawn for Retro Dish)
+  var ICONS = {
+    guide: '<rect x="8" y="10" width="32" height="5" rx="1" fill="#f5c518"/><rect x="8" y="19" width="26" height="5" rx="1" fill="#e8453c"/><rect x="8" y="28" width="22" height="5" rx="1" fill="#f5c518"/><circle cx="36" cy="34" r="7" fill="none" stroke="#ddd" stroke-width="3"/><circle cx="36" cy="34" r="2" fill="#ddd"/>',
+    style: '<path d="M24 7C14 7 7 14 7 23c0 8 6 13 12 13 3 0 3-3 2-5-1-3 1-5 4-5h5c6 0 10-3 10-9 0-6-7-10-16-10z" fill="#f2a93b"/><circle cx="16" cy="18" r="3" fill="#e8453c"/><circle cx="24" cy="13" r="3" fill="#3b8ef2"/><circle cx="32" cy="17" r="3" fill="#5ac85a"/><path d="M30 30l12 10" stroke="#ddd" stroke-width="4" stroke-linecap="round"/>',
+    change: '<rect x="7" y="11" width="34" height="23" rx="3" fill="none" stroke="#ddd" stroke-width="3"/><path d="M18 40h12" stroke="#ddd" stroke-width="3"/><path d="M20 19l-5 4 5 4M28 19l5 4-5 4" fill="none" stroke="#e8453c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>',
+    free: '<path d="M24 14v30M14 44l10-30 10 30" fill="none" stroke="#f5c518" stroke-width="3" stroke-linejoin="round"/><path d="M16 10a11 11 0 0 1 16 0M12 6a17 17 0 0 1 24 0" fill="none" stroke="#f5c518" stroke-width="3" stroke-linecap="round"/><path d="M17 26h14M15 33h18" stroke="#f5c518" stroke-width="3"/>',
+    video: '<rect x="6" y="12" width="36" height="24" rx="4" fill="none" stroke="#ddd" stroke-width="3"/><text x="24" y="30" text-anchor="middle" font-size="14" font-weight="bold" font-family="Arial" fill="#3b8ef2">HD</text>',
+    fit: '<rect x="13" y="15" width="22" height="18" rx="2" fill="#3b8ef2"/><path d="M6 14V6h8M34 6h8v8M42 34v8h-8M14 42H6v-8" fill="none" stroke="#ddd" stroke-width="3"/>',
+    edit: '<path d="M10 38l3-10 19-19 7 7-19 19z" fill="#f2a93b"/><path d="M10 38l3-10 7 7z" fill="#ddd"/><path d="M28 13l7 7" stroke="#8a5a14" stroke-width="2"/>',
+    load: '<circle cx="24" cy="24" r="16" fill="none" stroke="#3b8ef2" stroke-width="3"/><path d="M8 24h32M24 8c-6 6-6 26 0 32M24 8c6 6 6 26 0 32" fill="none" stroke="#3b8ef2" stroke-width="2"/>',
+    reset: '<path d="M37 24a13 13 0 1 1-4-9" fill="none" stroke="#e8453c" stroke-width="4" stroke-linecap="round"/><path d="M35 6v10H25" fill="none" stroke="#e8453c" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>',
+    info: '<path d="M8 8h32v24H22l-8 8v-8H8z" fill="#f5c518"/><rect x="22" y="12" width="4" height="4" fill="#e8453c"/><rect x="22" y="18" width="4" height="10" fill="#e8453c"/>',
+    update: '<path d="M38 20a15 15 0 0 0-27-6M10 28a15 15 0 0 0 27 6" fill="none" stroke="#5ac85a" stroke-width="4" stroke-linecap="round"/><path d="M9 6v9h9M39 42v-9h-9" fill="none" stroke="#5ac85a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>',
+    power: '<path d="M16 13a14 14 0 1 0 16 0" fill="none" stroke="#3b8ef2" stroke-width="4" stroke-linecap="round"/><path d="M24 6v17" stroke="#3b8ef2" stroke-width="4" stroke-linecap="round"/>',
+    settings: '<path d="M12 36l16-16" stroke="#e8453c" stroke-width="6" stroke-linecap="round"/><circle cx="32" cy="16" r="8" fill="none" stroke="#f2a93b" stroke-width="5"/><path d="M14 12l22 24" stroke="#ddd" stroke-width="5" stroke-linecap="round"/>',
+    tv: '<rect x="6" y="10" width="36" height="24" rx="3" fill="#3b8ef2"/><path d="M17 40h14" stroke="#ddd" stroke-width="3"/>'
+  };
+  function icon(k) { return '<svg viewBox="0 0 48 48">' + (ICONS[k] || ICONS.tv) + "</svg>"; }
+
+  // ---- DISH Hopper-style Home: tabs (Menu, Home, Shows, Sports, Movies), rows of tiles, info panel with live TV
+  var TABS = ["Menu", "Home", "Shows", "Sports", "Movies"];
+  var SPORTS_RE = /sport|\b(nfl|nba|nhl|mlb|ufc|wwe|pga|bein|acc)\b|golf|tennis|fight|boxing|racing|motor|soccer|football|fishing|poker|stadium|athlet|fubo|big ?ten|pac.?12|overtime|bellator/i;
+  var MOVIES_RE = /movie|cinema|film|flix|thriller|horror|western|action|classic|drama|romance|comedy central|hallmark|lifetime|miramax|mgm|paramount|crime/i;
+  var H = { tab: 1, onTabs: false, row: 0, col: [], scroll: [], rows: [] };
+  function hmDate() { var d = new Date(); return DAYS[d.getDay()] + " " + (d.getMonth() + 1) + "/" + d.getDate() + " | " + fmtTime(now()); }
+  function chanTile(ch) {
+    var p = currentProgram(ch), img = null;
+    if (ch.type === "videos" && ch.videos.length) {
+      var it = S.playing && S.playing.ch === ch ? ch.videos[S.playing.i] : (scheduleAt(ch, now()) ? ch.videos[scheduleAt(ch, now()).i] : ch.videos[0]);
+      img = "https://i.ytimg.com/vi/" + it.id + "/mqdefault.jpg";
+    } else if (ch.type === "live" && liveCache[parseChannelId(ch.channel)]) img = "https://i.ytimg.com/vi/" + liveCache[parseChannelId(ch.channel)].v + "/mqdefault.jpg";
+    return { img: img, logo: ch.logo, text: ch.call, label: p.title,
+      info: { title: p.title, meta: ch.num + " " + ch.call + "  ·  " + (p.live ? "Live" : fmtTime(p.start) + " – " + fmtTime(p.end)), desc: ch.name + (ch.src ? " · Free on " + ch.src : ""), badges: true },
+      act: function () { var i = S.channels.indexOf(ch); closeMenu(); if (i !== S.idx) tuneTo(i, { immediate: true }); else showBanner(); } };
+  }
+  function actTile(it) {
+    return { icon: it.icon, label: it.short, info: { title: it.short, meta: it.value || "", desc: it.desc }, act: it.act };
+  }
+  function seeMore(act, title, desc) { return { more: true, label: "See More", info: { title: title, desc: desc }, act: act }; }
+  function homeRows(tab) {
+    var rows = [], i, n = S.channels.length;
+    if (tab === "Home") {
+      var now1 = [];
+      for (i = 0; i < Math.min(n, 30); i++) now1.push(chanTile(S.channels[(S.idx + i) % n]));
+      rows.push({ title: "My Channels On Now", tiles: [seeMore(function () { closeMenu(); openGuide(); }, "Guide", "See everything that's on in the guide.")].concat(now1) });
+      var rec = [], seen = {};
+      S.user.forEach(function (ch) {
+        if (ch.type !== "videos") return;
+        ch.videos.forEach(function (v) {
+          if (seen[v.id] || rec.length >= 30) return; seen[v.id] = 1;
+          rec.push({ img: "https://i.ytimg.com/vi/" + v.id + "/mqdefault.jpg", label: itemTitle(v),
+            info: { title: itemTitle(v), meta: "Recorded from " + ch.num + " " + ch.call, desc: ch.name, badges: true },
+            act: function () { closeMenu(); tuneTo(S.channels.indexOf(ch), { immediate: true }); } });
+        });
+      });
+      rows.push({ title: "My Recordings", tiles: [seeMore(function () { closeMenu(); openChannelList(); }, "My Channels", "Add or change your own channels.")].concat(rec) });
+      var mi = menuItems().filter(function (x) { return /guide|style|free|video|info|update|power/.test(x.icon); }).map(actTile);
+      rows.push({ title: "Menu", tiles: [seeMore(function () { openSettings(); }, "Settings", "All settings for Retro Dish.")].concat(mi) });
+      return rows;
+    }
+    var re = tab === "Sports" ? SPORTS_RE : tab === "Movies" ? MOVIES_RE : null, list = [];
+    S.channels.forEach(function (ch) {
+      var t = ch.name + " " + currentProgram(ch).title, sp = SPORTS_RE.test(t), mv = MOVIES_RE.test(t);
+      if (re ? re.test(t) : !(sp || mv)) list.push(chanTile(ch));
+    });
+    for (i = 0; i < list.length; i += 6) rows.push({ title: i === 0 ? tab + " On Now" : "", tiles: list.slice(i, i + 6) });
+    if (!rows.length) rows.push({ title: tab + " On Now", tiles: [seeMore(function () { closeMenu(); openGuide(); }, "Nothing found", "Turn on Free TV in Settings to get more channels.")] });
+    return rows;
+  }
+  function tileHtml(t, r, c) {
+    var pic = t.more ? '<div class="hm-more">See<br>More<br><span>⠿</span></div>'
+      : t.icon ? '<div class="hm-pic hm-ico">' + icon(t.icon) + "</div>"
+      : '<div class="hm-pic">' + (t.img ? '<img src="' + esc(t.img) + '" alt="">' : t.logo ? '<img class="hm-logo" src="' + esc(t.logo) + '" alt="">' : '<span class="hm-call">' + esc(t.text) + "</span>") + "</div>";
+    return '<div class="hm-tile' + (t.more ? " more" : "") + '" data-r="' + r + '" data-c="' + c + '">' + pic + (t.more ? "" : '<div class="hm-lbl">' + esc(t.label) + "</div>") + "</div>";
+  }
+  var homeKeyHandler = null;
+  function openHome(tab) {
+    homeKeyHandler = homeKey;
+    S.mode = "home"; hide(el.banner);
+    H.tab = Math.max(0, TABS.indexOf(tab || "Home"));
+    if (TABS[H.tab] === "Menu") return openSettings();
+    H.rows = homeRows(TABS[H.tab]); H.row = 0; H.onTabs = false;
+    H.col = H.rows.map(function (r, j) { return j === 0 && TABS[H.tab] === "Home" && r.tiles.length > 1 ? 1 : 0; });
+    H.scroll = H.rows.map(function () { return 0; }); H.vscroll = 0;
+    var st = STYLES[S.style];
+    var p = $(".panel", el.menu);
+    el.menu.classList.remove("dishmenu"); el.menu.classList.add("hopper");
+    p.innerHTML = '<div class="hm-main"><div class="hm-head">' + logoHtml(st, "hm-brand") + '<div class="hm-tabs">' +
+      TABS.map(function (t, j) { return '<div class="hm-tab' + (j === H.tab ? " on" : "") + '" data-t="' + j + '">' + t + "</div>"; }).join("") + "</div></div>" +
+      '<div class="hm-body"><div class="hm-rows">' + H.rows.map(function (row, r) {
+        return '<div class="hm-row">' + (row.title ? '<div class="hm-rt">' + esc(row.title) + "</div>" : "") +
+          '<div class="hm-view"><div class="hm-track">' + row.tiles.map(function (t, c) { return tileHtml(t, r, c); }).join("") + "</div></div></div>";
+      }).join("") + "</div></div></div>" + infoPanelHtml();
+    show(el.menu); setPip("menu"); paintHome();
+  }
+  function infoPanelHtml() {
+    return '<div class="hm-side"><div class="hm-pipbox"></div><div class="hm-date"></div><div class="hm-title"></div><div class="hm-meta"></div><div class="hm-desc"></div>' +
+      '<div class="hm-badges"><span>HD</span><span>TV-G</span></div></div>';
+  }
+  function setInfo(info) {
+    info = info || {};
+    $(".hm-date").textContent = hmDate();
+    $(".hm-title").textContent = info.title || "";
+    $(".hm-meta").textContent = info.meta || "";
+    $(".hm-desc").textContent = info.desc || "";
+    $(".hm-badges").style.visibility = info.badges ? "visible" : "hidden";
+  }
+  function paintHome() {
+    Array.prototype.forEach.call(el.menu.querySelectorAll(".hm-tab"), function (n, j) { n.classList.toggle("focus", H.onTabs && j === H.tab); });
+    Array.prototype.forEach.call(el.menu.querySelectorAll(".hm-tile"), function (n) { n.classList.toggle("focus", !H.onTabs && +n.dataset.r === H.row && +n.dataset.c === H.col[H.row]); });
+    var rowsEl = el.menu.querySelectorAll(".hm-row");
+    Array.prototype.forEach.call(rowsEl, function (rowEl, r) {
+      var tile = rowEl.querySelector('.hm-tile[data-c="' + H.col[r] + '"]'); if (!tile) return;
+      var vw = 820, l = tile.offsetLeft, w = tile.offsetWidth;
+      if (l + w > H.scroll[r] + vw) H.scroll[r] = l + w - vw;
+      if (l < H.scroll[r]) H.scroll[r] = l;
+      rowEl.querySelector(".hm-track").style.transform = "translateX(" + (-H.scroll[r]) + "px)";
+    });
+    var cur = rowsEl[H.row];
+    if (cur) {   // keep the focused row on screen
+      var top = cur.offsetTop, bodyH = 600;
+      if (top + cur.offsetHeight > H.vscroll + bodyH) H.vscroll = top + cur.offsetHeight - bodyH;
+      if (top < H.vscroll) H.vscroll = top;
+      $(".hm-rows").style.transform = "translateY(" + (-H.vscroll) + "px)";
+    }
+    var t = H.onTabs ? null : H.rows[H.row] && H.rows[H.row].tiles[H.col[H.row]];
+    setInfo(H.onTabs ? { title: TABS[H.tab], desc: "Press ◀ ▶ to change tabs, ▼ to browse." } : t && t.info);
+  }
+  function homeKey(k) {
+    if (k === "back" || k === "menu") return closeMenu();
+    if (H.onTabs) {
+      if (k === "left" || k === "right") { var nt = (H.tab + (k === "right" ? 1 : -1) + TABS.length) % TABS.length; if (TABS[nt] === "Menu") return openSettings(); openHome(TABS[nt]); if (S.mode === "home") { H.onTabs = true; paintHome(); } return; }
+      if (k === "down" || k === "enter") { H.onTabs = false; paintHome(); }
+      return;
+    }
+    var row = H.rows[H.row]; if (!row) return;
+    if (k === "left") { if (H.col[H.row] > 0) H.col[H.row]--; }
+    else if (k === "right") { if (H.col[H.row] < row.tiles.length - 1) H.col[H.row]++; }
+    else if (k === "up") { if (H.row > 0) H.row--; else H.onTabs = true; }
+    else if (k === "down") { if (H.row < H.rows.length - 1) H.row++; }
+    else if (k === "enter") { var t = row.tiles[H.col[H.row]]; if (t) t.act(); return; }
+    else if (k === "chup" || k === "chdown") { H.row = Math.max(0, Math.min(H.rows.length - 1, H.row + (k === "chdown" ? 3 : -3))); }
+    paintHome();
+  }
+
+  // ---- DISH Settings screen: grid of icons, info panel with live TV
+  var SG = { i: 0, items: [] };
+  function openSettings(focusLabel) {
+    S.mode = "home"; hide(el.banner);
+    SG.items = menuItems();
+    var at = SG.items.findIndex(function (x) { return x.label === focusLabel; });
+    SG.i = at >= 0 ? at : (focusLabel ? 0 : SG.i || 0);
+    var st = STYLES[S.style];
+    var p = $(".panel", el.menu);
+    el.menu.classList.remove("dishmenu"); el.menu.classList.add("hopper");
+    p.innerHTML = '<div class="hm-main"><div class="hm-head">' + logoHtml(st, "hm-brand") + '<div class="sg-word">Settings</div></div>' +
+      '<div class="sg-grid">' + SG.items.map(function (it, j) {
+        return '<div class="sg-tile" data-j="' + j + '"><div class="sg-ico">' + icon(it.icon) + '</div><div class="sg-lbl">' + esc(it.short) + "</div></div>";
+      }).join("") + "</div></div>" + infoPanelHtml();
+    show(el.menu); setPip("menu"); paintSettings();
+    homeKeyHandler = settingsKey;
+  }
+  function paintSettings() {
+    Array.prototype.forEach.call(el.menu.querySelectorAll(".sg-tile"), function (n, j) { n.classList.toggle("focus", j === SG.i); });
+    var it = SG.items[SG.i];
+    if (it) setInfo({ title: it.short, meta: it.value ? "Now: " + it.value : "", desc: it.desc });
+  }
+  function settingsKey(k) {
+    var n = SG.items.length;
+    if (k === "back") return openHome("Home");
+    if (k === "menu") return closeMenu();
+    if (k === "left") SG.i = Math.max(0, SG.i - 1);
+    else if (k === "right") SG.i = Math.min(n - 1, SG.i + 1);
+    else if (k === "up") { if (SG.i >= 6) SG.i -= 6; }
+    else if (k === "down") { if (SG.i + 6 < n) SG.i += 6; else if (Math.floor(SG.i / 6) < Math.floor((n - 1) / 6)) SG.i = n - 1; }
+    else if (k === "enter") { var it = SG.items[SG.i]; if (it) it.act(); return; }
+    paintSettings();
+  }
 
   // ------------------------------------------------------------------ style picker
   function openPicker(first) {
@@ -985,6 +1192,7 @@
     if (S.mode === "boot") return true;
     if (k.charAt(0) === "d" && k.length === 2 && (S.mode === "watch" || S.mode === "guide")) { digit(k.charAt(1)); return true; }
     if (S.mode === "guide") { guideKey(k); return true; }
+    if (S.mode === "home") { homeKeyHandler(k); return true; }
     if (S.mode === "menu" || S.mode === "picker" || S.mode === "editor") { if (k === "menu" && S.mode === "menu") closeMenu(); else focusKey(k); return true; }
     // watching TV
     switch (k) {

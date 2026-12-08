@@ -39,7 +39,8 @@ public class MainActivity extends Activity {
     private android.widget.FrameLayout root;
     private Updater updater;
     private NativePlayer nat;
-    private YtHost yth;                // YouTube's player as its own page (HD)          // Android's own video player, for the free live channels
+    private YtHost yth;
+    private android.widget.ImageView bugView;   // corner logo drawn over full-screen video                // YouTube's player as its own page (HD)          // Android's own video player, for the free live channels
 
     /** Run JavaScript in the app's page (UI thread only). */
     void js(String code) { if (web != null) web.evaluateJavascript(code, null); }
@@ -224,6 +225,49 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void nrect(final int x, final int y, final int w, final int h, final boolean front) {
             runOnUiThread(new Runnable() { public void run() { nat.rect(x, y, w, h, front); yth.rect(x, y, w, h, front); } });
+        }
+
+        /**
+         * Layering. Some Fire Sticks draw the app page solid black, so video BEHIND it never shows.
+         * So the video always sits in front (Z 2). The page goes behind it when the video is a mini-TV (pip),
+         * otherwise in front (Z 3) but cut down to the rectangle (cx,cy,cw,ch) that holds the banner, messages, etc.
+         * cw < 0 = whole page, cw = 0 = none of it. All values are page pixels.
+         */
+        @JavascriptInterface
+        public void layers(final int vx, final int vy, final int vw, final int vh, final boolean pip,
+                           final int cx, final int cy, final int cw, final int ch) {
+            runOnUiThread(new Runnable() { public void run() {
+                nat.rect(vx, vy, vw, vh, true);
+                yth.rect(vx, vy, vw, vh, true);
+                web.setTranslationZ(pip ? 1 : 3);
+                if (pip || cw < 0) web.setClipBounds(null);
+                else {
+                    float d = getResources().getDisplayMetrics().density;
+                    web.setClipBounds(new android.graphics.Rect(Math.round(cx * d), Math.round(cy * d), Math.round((cx + cw) * d), Math.round((cy + ch) * d)));
+                }
+            } });
+        }
+
+        /** Corner logo over full-screen video (an image from the app's files, e.g. img/dish-logo.webp). */
+        @JavascriptInterface
+        public void bug(final boolean show, final String asset, final int x, final int y, final int w, final int h) {
+            runOnUiThread(new Runnable() { public void run() {
+                if (!show || asset == null || asset.isEmpty()) { if (bugView != null) bugView.setVisibility(View.GONE); return; }
+                if (bugView == null || !asset.equals(bugView.getTag())) {
+                    try {
+                        InputStream in = getAssets().open(asset);
+                        android.graphics.Bitmap bm = android.graphics.BitmapFactory.decodeStream(in); in.close();
+                        if (bugView == null) { bugView = new android.widget.ImageView(MainActivity.this); root.addView(bugView); bugView.setTranslationZ(4); bugView.setAlpha(0.85f); }
+                        bugView.setImageBitmap(bm); bugView.setTag(asset);
+                        bugView.setScaleType(android.widget.ImageView.ScaleType.FIT_END);
+                    } catch (Exception e) { return; }
+                }
+                float d = getResources().getDisplayMetrics().density;
+                android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(Math.round(w * d), Math.round(h * d));
+                lp.leftMargin = Math.round(x * d); lp.topMargin = Math.round(y * d);
+                bugView.setLayoutParams(lp);
+                bugView.setVisibility(View.VISIBLE);
+            } });
         }
 
         // ---- HD YouTube (see YtHost)
