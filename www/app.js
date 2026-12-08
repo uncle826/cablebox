@@ -43,7 +43,7 @@
   if (savedStyle === "hopper") savedStyle = "dish";   // the old "Satellite DVR" style became DISH
   var S = {
     style: savedStyle,
-    effect: store.get("effect", "signal"),
+    effect: store.get("effect", "interrupt"),
     user: normalizeChannels(store.get("channels", null) || window.DEFAULT_CHANNELS || []),   // your own channels
     channels: [],           // your channels + free live channels, in channel-number order
     freeSel: store.get("freeSel", "both"),
@@ -55,13 +55,19 @@
   // the old "fuzzy static" choice now shows the Signal Loss screen instead (asked for in v1.7)
   if (S.effect === "static" && !store.get("effectV2", false)) { S.effect = "signal"; store.set("effect", "signal"); }
   store.set("effectV2", true);
-  var EFFECTS = { signal: "Signal Loss Screen", digital: "Digital (Black)", static: "Analog Static" };
-  if (!EFFECTS[S.effect]) S.effect = "signal";
-  var VIDEO_MODES = { auto: "Auto", sd: "SD (older Fire Sticks)", hd: "HD (newer Fire Sticks)" };
+  // v1.9: the "Channels Interrupted" message box replaces the Signal Loss screen as the default
+  if (S.effect === "signal" && !store.get("effectV3", false)) { S.effect = "interrupt"; store.set("effect", "interrupt"); }
+  store.set("effectV3", true);
+  var EFFECTS = { interrupt: "Interrupted Message", signal: "Signal Loss Screen", digital: "Digital (Black)", static: "Analog Static" };
+  if (!EFFECTS[S.effect]) S.effect = "interrupt";
+  function msgEffect() { return S.effect === "signal" || S.effect === "interrupt"; }
+  var VIDEO_MODES = { auto: "Auto (HD)", sd: "SD (backup)", hd: "HD" };
   if (!VIDEO_MODES[S.videoMode]) S.videoMode = "auto";
   // Older Fire Sticks (Fire OS 5) decode YouTube's streamed video but never show it, so on those we ask
   // YouTube for a plain SD video file instead (the Fire TV app adds that to the YouTube player page).
+  function useHost() { return !!(window.AndroidTV && AndroidTV.ytLoad) && S.videoMode !== "sd"; }
   function useSD() {
+    if (useHost()) return false;
     if (S.videoMode === "sd") return true;
     if (S.videoMode === "hd") return false;
     return !!(window.AndroidTV && AndroidTV.sdk && AndroidTV.sdk() < 25);
@@ -250,7 +256,7 @@
     p.height = Math.round(box[3] * view.sc) + "px";
     el.player.classList.toggle("pip", !!r);
     // Android's own player (free channels): behind the page full screen, or in front of it as the mini-TV
-    if (nat.on) AndroidTV.nrect(parseInt(p.left, 10), parseInt(p.top, 10), r ? parseInt(p.width, 10) : 0, parseInt(p.height, 10), !!r);
+    if (nat.on || host.on) AndroidTV.nrect(parseInt(p.left, 10), parseInt(p.top, 10), r ? parseInt(p.width, 10) : 0, parseInt(p.height, 10), !!r);
   }
   var nat = { on: false, playing: false, last: null };
   window.onNative = function (s) {
@@ -268,6 +274,38 @@
   window.onLiveResolved = function (cid, vid) { var f = liveWaiters[cid]; delete liveWaiters[cid]; if (f) f(vid || null); };
   window.onYouTubeIframeAPIReady = function () { ytApiReady = true; if (pendingTune) { pendingTune = false; loadChannel(); } };
 
+  // ---- HD YouTube player: runs as its own page in the Fire TV app, controlled from here.
+  // Acts like a YT.Player so the rest of the app doesn't need to know the difference.
+  var host = { on: false, p: null };
+  function HostPlayer(url, opts, gen) {
+    this.opts = opts; this.gen = gen; this.s = { st: -1, t: 0, dur: 0, at: Date.now() };
+    host.on = true; host.p = this;
+    AndroidTV.ytLoad(url); placePlayer();
+  }
+  HostPlayer.prototype = {
+    call: function (m, a) { if (host.p === this) AndroidTV.ytCall(m, JSON.stringify(a || [])); },
+    playVideo: function () { this.call("playVideo"); }, pauseVideo: function () { this.call("pauseVideo"); },
+    stopVideo: function () { this.call("stopVideo"); }, mute: function () { this.call("mute"); }, unMute: function () { this.call("unMute"); },
+    seekTo: function (t, k) { this.call("seekTo", [t, k !== false]); },
+    loadVideoById: function (o) { this.s.st = 3; this.s.vid = o && o.videoId; this.call("loadVideoById", [o]); },
+    nextVideo: function () { this.call("nextVideo"); }, playVideoAt: function (i) { this.call("playVideoAt", [i]); },
+    getPlayerState: function () { return this.s.st; },
+    getCurrentTime: function () { return (this.s.t || 0) + (this.s.st === 1 ? (Date.now() - this.s.at) / 1000 : 0); },
+    getDuration: function () { return this.s.dur || 0; },
+    getVideoData: function () { return { video_id: this.s.vid, title: this.s.title }; },
+    getPlaylist: function () { return this.s.pl ? new Array(this.s.pl) : null; },
+    destroy: function () { if (host.p === this) { host.p = null; host.on = false; AndroidTV.ytStop(); } }
+  };
+  window.onYtHost = function (m) {
+    var p = host.p; if (!p) return;
+    var mine = p.gen === S.tuneGen;
+    if (m.ready) { if (mine) { if (p.opts.onReady) p.opts.onReady(p); else p.playVideo(); } return; }
+    if (m.err !== undefined) { if (mine) onYTError(m.err); return; }
+    var old = p.s.st; m.at = Date.now(); p.s = m;
+    if (mine && m.st !== old) onYTState(m.st);
+  };
+  function qs(o) { return Object.keys(o).map(function (k) { return encodeURIComponent(k) + "=" + encodeURIComponent(o[k]); }).join("&"); }
+
   function destroyYT() {
     if (yt) { try { yt.destroy(); } catch (e) {} yt = null; }
     var holder = $("#yt"); if (!holder) { holder = document.createElement("div"); holder.id = "yt"; el.player.insertBefore(holder, el.h5); }
@@ -284,6 +322,11 @@
     for (var k in opts.vars || {}) vars[k] = opts.vars[k];
     if (kind !== "live" && useSD()) vars.cbsd = 1;   // live streams only exist as streamed video
     ytKind = kind;
+    if (useHost()) {
+      delete vars.origin; if (vars.start == null) delete vars.start;
+      yt = new HostPlayer("https://www.youtube.com/embed/" + encodeURIComponent(opts.videoId) + "?" + qs(vars), opts, gen);
+      return;
+    }
     yt = new YT.Player("yt", {
       width: "100%", height: "100%", videoId: opts.videoId, playerVars: vars,
       events: {
@@ -415,7 +458,7 @@
   function startCover() {
     clearTimeout(coverTimer);
     if (S.effect === "static") { el.stat.style.display = "block"; el.cover.style.display = "none"; runStatic(); }
-    else if (S.effect === "signal") { el.cover.style.display = "block"; el.stat.style.display = "none"; showLoss(); lossCover = true; }
+    else if (msgEffect()) { el.cover.style.display = "block"; el.stat.style.display = "none"; showLoss(); lossCover = true; }
     else { el.cover.style.display = "block"; el.stat.style.display = "none"; }
     coverTimer = setTimeout(function () { endCover(); if (!isPlaying()) showSignal(); }, 12000);
   }
@@ -444,8 +487,8 @@
   function showSignal() {
     endCover();
     var st = STYLES[S.style] || STYLES.sat;
-    if (S.effect === "signal") return showLoss();
-    el.signal.classList.remove("loss");
+    if (msgEffect()) return showLoss();
+    el.signal.classList.remove("loss", "intr");
     $(".sig-title").textContent = st.sigTitle; $(".sig-sub").textContent = st.sigSub;
     if (!S.pip) show(el.signal);
   }
@@ -458,10 +501,20 @@
       l.dataset.style = S.style;
     }
     $(".ls-clock", l).textContent = fmtTime(now());
-    el.signal.classList.add("loss");
+    el.signal.classList.remove("loss", "intr");
+    el.signal.classList.add(S.effect === "interrupt" ? "intr" : "loss");
     if (!S.pip) show(el.signal);
   }
   setInterval(function () { if (el.signal.classList.contains("loss") && !el.signal.classList.contains("hidden")) $(".ls-clock").textContent = fmtTime(now()); }, 5000);
+
+  // ------------------------------------------------------------------ corner logo (shown the whole time you're watching)
+  var bug = $("#bug");
+  setInterval(function () {
+    var st = STYLES[S.style] || STYLES.sat;
+    if (bug.dataset.style !== S.style) { bug.innerHTML = logoHtml(st); bug.dataset.style = S.style; }
+    var on = S.mode === "watch" && !S.pip && el.signal.classList.contains("hidden");
+    bug.classList.toggle("hidden", !on);
+  }, 300);
 
   // ------------------------------------------------------------------ banner
   var bannerTimer = null;
@@ -621,7 +674,6 @@
       ["Video Mode", VIDEO_MODES[S.videoMode], function () {
         var ks = Object.keys(VIDEO_MODES); setVideoMode(ks[(ks.indexOf(S.videoMode) + 1) % ks.length]); openMenu(menuIndex("Video Mode"));
       }, "🎬", "Video Mode"],
-      ["HD Test", "experimental", hdTest, "🧪", "HD Test"],
       ["Video Info", S.showStats ? "On" : "Off", function () { closeMenu(); toggleStats(); }, "ℹ️", "Video Info"],
       ["Exit Retro Dish", "", exitApp, "⏻", "Exit"]
     ];
@@ -873,6 +925,7 @@
     var s = lastStats, lines = [];
     var ch = S.channels[S.idx];
     lines.push("Channel " + (ch ? ch.num + " " + ch.call : "-") + " · player: " + (ch && (ch.type === "mp4" || ch.type === "iptv") ? ch.type : (ytKind || "none")) + " · app " + (window.AndroidTV && AndroidTV.version ? "v" + AndroidTV.version() : "browser"));
+    if (host.on && host.p) lines.push("HD YouTube player: state " + host.p.s.st + " · picture " + (host.p.s.w ? host.p.s.w + "×" + host.p.s.h : "none yet") + " · t" + Math.round(host.p.getCurrentTime()));
     if (hasFree()) lines.push("Free channels: " + (freeInfo || "none") + (AndroidTV.freeError() ? " · problem: " + AndroidTV.freeError().slice(0, 120) : "") + (nat.on ? " · Android player: " + AndroidTV.ninfo() : ""));
     var crash = window.AndroidTV && AndroidTV.lastCrash ? AndroidTV.lastCrash() : "";
     if (crash) lines.push("Last unexpected close: " + crash.split("\n")[0].slice(0, 140));

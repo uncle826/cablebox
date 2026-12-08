@@ -38,7 +38,8 @@ public class MainActivity extends Activity {
     private WebView hdView;            // HD Test: YouTube player as its own page
     private android.widget.FrameLayout root;
     private Updater updater;
-    private NativePlayer nat;          // Android's own video player, for the free live channels
+    private NativePlayer nat;
+    private YtHost yth;                // YouTube's player as its own page (HD)          // Android's own video player, for the free live channels
 
     /** Run JavaScript in the app's page (UI thread only). */
     void js(String code) { if (web != null) web.evaluateJavascript(code, null); }
@@ -123,6 +124,7 @@ public class MainActivity extends Activity {
         web.setTranslationZ(1);   // native video goes behind (0) or, as a mini-TV, in front (2)
         setContentView(root);
         nat = new NativePlayer(this, root, web);
+        yth = new YtHost(this, root);
 
         // On every launch, quietly check GitHub for a newer version
         updater = new Updater(this);
@@ -173,9 +175,9 @@ public class MainActivity extends Activity {
         return true;
     }
 
-    @Override protected void onPause() { super.onPause(); web.onPause(); if (nat != null) nat.pause(); }
-    @Override protected void onResume() { super.onResume(); web.onResume(); if (nat != null) nat.resume(); }
-    @Override protected void onDestroy() { closeHdTest(); if (nat != null) nat.release(); if (web != null) web.destroy(); super.onDestroy(); }
+    @Override protected void onPause() { super.onPause(); web.onPause(); if (nat != null) nat.pause(); if (yth != null) yth.pause(); }
+    @Override protected void onResume() { super.onResume(); web.onResume(); if (nat != null) nat.resume(); if (yth != null) yth.resume(); }
+    @Override protected void onDestroy() { closeHdTest(); if (nat != null) nat.release(); if (yth != null) yth.release(); if (web != null) web.destroy(); super.onDestroy(); }
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         if (level >= TRIM_MEMORY_RUNNING_CRITICAL) noteCrash("warning: Fire OS reported very low memory (level " + level + ")");
@@ -208,6 +210,7 @@ public class MainActivity extends Activity {
         root.addView(hdView);
         hdView.setTranslationZ(3);
         if (nat != null) nat.pause();
+        if (yth != null) yth.pause();
     }
 
     private class Bridge {
@@ -220,8 +223,19 @@ public class MainActivity extends Activity {
         public void npause() { runOnUiThread(new Runnable() { public void run() { nat.togglePause(); } }); }
         @JavascriptInterface
         public void nrect(final int x, final int y, final int w, final int h, final boolean front) {
-            runOnUiThread(new Runnable() { public void run() { nat.rect(x, y, w, h, front); } });
+            runOnUiThread(new Runnable() { public void run() { nat.rect(x, y, w, h, front); yth.rect(x, y, w, h, front); } });
         }
+
+        // ---- HD YouTube (see YtHost)
+        @JavascriptInterface
+        public void ytLoad(final String url) {
+            if (url == null || !url.startsWith("https://www.youtube.com/embed/")) return;
+            runOnUiThread(new Runnable() { public void run() { yth.load(url, "https://" + HOST + "/"); } });
+        }
+        @JavascriptInterface
+        public void ytCall(final String method, final String args) { runOnUiThread(new Runnable() { public void run() { yth.call(method, args); } }); }
+        @JavascriptInterface
+        public void ytStop() { runOnUiThread(new Runnable() { public void run() { yth.stop(); } }); }
         private volatile String natInfo = "";
         @JavascriptInterface
         public String ninfo() {
